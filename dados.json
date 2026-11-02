@@ -1,0 +1,19 @@
+{
+ "LEIA": "Valores que o complemento lê; o código só guarda a regra. `ao_soltar.propriedade` é a propriedade personalizada que marca, na coleção do asset, o que fazer quando ela é solta na cena: o valor é a parte da hierarquia liberada com Library Override (SELECTED, CONTENT ou SELECTED_AND_CONTENT, como no menu do Outliner). `marcar.py` grava essa propriedade na Sala lendo este arquivo. `visor` diz como o visor da sala acha a sala (objeto com `propriedade_da_sala`), as câmeras (filhas dela com `propriedade_da_superficie`), o piso (a superfície `superficie_do_piso`, que vai embaixo da fita), o ponto de vista (filho cujo nome começa com `ponto_de_vista`) e os nomes que ele cria: a câmera do olho (`nome_do_olhar`) e a imagem (`nome_da_imagem`). `escala` é a fração da resolução da sala usada ao renderizar; `campo_graus` (padrão, mínimo, máximo), `inclinacao_maxima_graus` e `inclinacao_do_piso_graus` são os mesmos do Visor da sala da Unity. `atraso_s` é quanto o visor espera depois da mudança de quadro para renderizar.",
+ "ao_soltar": {
+  "propriedade": "nuvens_ao_soltar"
+ },
+ "visor": {
+  "propriedade_da_sala": "sala_da_unity",
+  "propriedade_da_superficie": "superficie_da_sala",
+  "superficie_do_piso": "Piso",
+  "ponto_de_vista": "Ponto de vista",
+  "nome_do_olhar": "Olhar do ponto de vista",
+  "nome_da_imagem": "Visor da sala",
+  "escala": 0.25,
+  "campo_graus": [70.0, 20.0, 160.0],
+  "inclinacao_maxima_graus": 89.0,
+  "inclinacao_do_piso_graus": 70.0,
+  "atraso_s": 0.2
+ }
+}
