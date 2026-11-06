@@ -5,7 +5,9 @@ junta as imagens numa só, que se vê num Image Editor. As câmeras e o lugar de
 gravadas nelas pelo sala-unity (resolução, recorte, espelhamento, anamorfose); os nomes e limites, de dados.json.
 
 Na barra lateral da 3D View (N), aba "Sala": atualizar o visor, abrir a janela do visor, acompanhar o quadro, olhar por
-uma superfície e olhar do ponto de vista (uma câmera no olho do público, com giro, inclinação e campo de visão).
+uma superfície e olhar do ponto de vista (uma câmera no olho do público, com giro, inclinação e campo de visão). O botão
+"Visor da sala", no cabeçalho da 3D View, abre a janela do visor. Na vista pela câmera do olho, arrastar com o botão do
+meio do mouse ou com dois dedos no trackpad gira o olho no lugar (giro e inclinação), sem a vista sair da câmera.
 
 Serve à sala vinculada direto na cena (as cenas prontas), à liberada com Library Override e à copiada pela Tomada
 modelo. A sala que chegou como instância (um vazio que mostra a coleção) não serve: as câmeras dela não acompanham o
@@ -308,6 +310,56 @@ class SALA_OT_olhar_do_ponto_de_vista(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _olhando_pelo_olho(contexto: bpy.types.Context) -> bool:
+    """A 3D View está na câmera do olho do público: a câmera local dela ou a da cena."""
+    espaco = contexto.space_data
+    if espaco is None or espaco.type != "VIEW_3D" or espaco.region_3d is None or espaco.region_3d.view_perspective != "CAMERA":
+        return False
+    camera = espaco.camera if espaco.use_local_camera else contexto.scene.camera
+    return camera is not None and camera.name.startswith(VISOR.nome_do_olhar)
+
+
+def _girar_o_olho(cena: bpy.types.Scene, dx: float, dy: float) -> None:
+    """Arrastar para a direita olha para a direita, e para cima olha para cima. O giro dá a volta em ±180°."""
+    visor = cena.visor_da_sala
+    giro = visor.giro - dx * VISOR.graus_por_pixel
+    visor.giro = (giro + 180.0) % 360.0 - 180.0
+    visor.inclinacao = max(-VISOR.inclinacao_maxima, min(VISOR.inclinacao_maxima, visor.inclinacao + dy * VISOR.graus_por_pixel))
+
+
+class SALA_OT_girar_o_olho(bpy.types.Operator):
+    bl_idname = "sala.girar_o_olho"
+    bl_label = "Girar o olho"
+    bl_description = "Gira o olho do público no lugar, arrastando na vista pela câmera do olho"
+    bl_options = {"BLOCKING", "GRAB_CURSOR"}
+
+    @classmethod
+    def poll(cls, contexto: bpy.types.Context) -> bool:
+        return _olhando_pelo_olho(contexto)
+
+    def invoke(self, contexto: bpy.types.Context, evento: bpy.types.Event) -> set[str]:
+        if evento.type == "TRACKPADPAN":
+            _girar_o_olho(contexto.scene, evento.mouse_x - evento.mouse_prev_x, evento.mouse_y - evento.mouse_prev_y)
+            return {"FINISHED"}
+        self._botao = evento.type
+        self._x, self._y = evento.mouse_x, evento.mouse_y
+        contexto.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, contexto: bpy.types.Context, evento: bpy.types.Event) -> set[str]:
+        if evento.type == "MOUSEMOVE":
+            _girar_o_olho(contexto.scene, evento.mouse_x - self._x, evento.mouse_y - self._y)
+            self._x, self._y = evento.mouse_x, evento.mouse_y
+            return {"RUNNING_MODAL"}
+        if (evento.type == self._botao and evento.value == "RELEASE") or evento.type in {"ESC", "RIGHTMOUSE"}:
+            return {"FINISHED"}
+        return {"RUNNING_MODAL"}
+
+
+def _botao_no_cabecalho(menu: bpy.types.Header, _contexto: bpy.types.Context) -> None:
+    menu.layout.operator(SALA_OT_abrir_visor.bl_idname, text="Visor da sala", icon="WINDOW")
+
+
 class SALA_PT_visor(bpy.types.Panel):
     bl_label = "Visor da sala"
     bl_space_type = "VIEW_3D"
@@ -384,7 +436,10 @@ def ao_mudar_o_quadro(cena: bpy.types.Scene, _grafo: object = None) -> None:
 
 
 CLASSES = (VisorDaSala, SALA_OT_atualizar_visor, SALA_OT_abrir_visor, SALA_OT_olhar_pela_superficie,
-           SALA_OT_olhar_do_ponto_de_vista, SALA_PT_visor, SALA_PT_visor_na_imagem)
+           SALA_OT_olhar_do_ponto_de_vista, SALA_OT_girar_o_olho, SALA_PT_visor, SALA_PT_visor_na_imagem)
+# Na vista pela câmera do olho, estes eventos giram o olho; fora dela, o poll falha e o Blender orbita como sempre.
+EVENTOS_DO_OLHO = (("MIDDLEMOUSE", "PRESS"), ("TRACKPADPAN", "ANY"))
+_atalhos: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 
 def register() -> None:
@@ -392,9 +447,20 @@ def register() -> None:
         bpy.utils.register_class(classe)
     bpy.types.Scene.visor_da_sala = bpy.props.PointerProperty(type=VisorDaSala)
     bpy.app.handlers.frame_change_post.append(ao_mudar_o_quadro)
+    bpy.types.VIEW3D_HT_header.append(_botao_no_cabecalho)
+    configuracao = bpy.context.window_manager.keyconfigs.addon
+    if configuracao is None:
+        return
+    mapa = configuracao.keymaps.new(name="3D View", space_type="VIEW_3D")
+    for tipo, valor in EVENTOS_DO_OLHO:
+        _atalhos.append((mapa, mapa.keymap_items.new(SALA_OT_girar_o_olho.bl_idname, tipo, valor)))
 
 
 def unregister() -> None:
+    for mapa, atalho in _atalhos:
+        mapa.keymap_items.remove(atalho)
+    _atalhos.clear()
+    bpy.types.VIEW3D_HT_header.remove(_botao_no_cabecalho)
     bpy.app.handlers.frame_change_post.remove(ao_mudar_o_quadro)
     if bpy.app.timers.is_registered(_atualizar_depois):
         bpy.app.timers.unregister(_atualizar_depois)

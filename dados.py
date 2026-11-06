@@ -27,6 +27,7 @@ class Visor:
     inclinacao_maxima: float
     inclinacao_do_piso: float
     atraso_s: float
+    graus_por_pixel: float
 
 
 def _tabela(arquivo: Path) -> dict[str, dict[str, object]]:
@@ -46,4 +47,4 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
     return Visor(str(v["propriedade_da_sala"]), str(v["propriedade_da_superficie"]), str(v["superficie_do_piso"]),
                  str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), float(v["escala"]),
                  campo[0], campo[1], campo[2], float(v["inclinacao_maxima_graus"]), float(v["inclinacao_do_piso_graus"]),
-                 float(v["atraso_s"]))
+                 float(v["atraso_s"]), float(v["graus_por_pixel"]))
