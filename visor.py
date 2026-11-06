@@ -50,7 +50,7 @@ def sala_do_visor(cena: bpy.types.Scene) -> bpy.types.Object:
     if instancias:
         raise RuntimeError(f'A sala "{instancias[0].name}" está como instância: selecione-a e use '
                            "Object > Library Override > Make, ou solte a sala de novo com o complemento ligado.")
-    raise RuntimeError("A cena não tem sala: traga a Sala do Asset Browser (Comum > Sala).")
+    raise RuntimeError("A cena não tem sala: traga a Sala do Asset Browser (Ferramentas > Sala).")
 
 
 def cameras_da_sala(sala: bpy.types.Object) -> list[bpy.types.Object]:
