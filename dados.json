@@ -1,5 +1,5 @@
 {
- "LEIA": "Valores que o complemento lê; o código só guarda a regra. `ao_soltar.propriedade` é a propriedade personalizada que marca, na coleção do asset, o que fazer quando ela é solta na cena: o valor é a parte da hierarquia liberada com Library Override (SELECTED, CONTENT ou SELECTED_AND_CONTENT, como no menu do Outliner). `marcar.py` grava essa propriedade na Sala lendo este arquivo, e `asset.marcar` em cada peça de nuvem. `ao_soltar.propriedade_do_lugar` é a propriedade que, verdadeira, faz a coleção liberada ficar no lugar dela na biblioteca, e não onde foi solta: as peças de nuvem a têm, a Sala não. `visor` diz como o visor da sala acha a sala (objeto com `propriedade_da_sala`), as câmeras (filhas dela com `propriedade_da_superficie`), o piso (a superfície `superficie_do_piso`, que vai embaixo da fita), o ponto de vista (filho cujo nome começa com `ponto_de_vista`) e os nomes que ele cria: a câmera do olho (`nome_do_olhar`) e a imagem (`nome_da_imagem`). `escala` é a fração da resolução da sala usada ao renderizar; `campo_graus` (padrão, mínimo, máximo), `inclinacao_maxima_graus` e `inclinacao_do_piso_graus` são os mesmos do Visor da sala da Unity. `atraso_s` é quanto o visor espera depois da mudança de quadro para renderizar. `graus_por_pixel` é quanto o olho gira para cada pixel que o mouse ou o trackpad arrasta na vista do olho. `graus_por_passo_da_roda` é quanto o campo de visão abre ou fecha a cada passo da roda do mouse ou da pinça no trackpad, nessa vista. `marca_da_janela` é a propriedade gravada na tela da janela do visor, para o complemento reconhecer a vista do olho; `intervalo_da_janela_s` é de quanto em quanto tempo ele confere se a janela mudou de tamanho, para a vista continuar com o campo de visão pedido. Na vista do olho, o complemento desenha por cima da cena as arestas da sala, a letra de cada parede e o teto: as superfícies são os filhos da sala com nome `prefixo_da_superficie` seguido da superfície (a mesma da câmera), a letra é a última palavra dela, e o teto é o piso levado à altura das paredes. `cor_das_arestas`, `cor_das_letras` e `cor_do_teto` são RGBA de 0 a 1; `letras_abaixo_do_topo_px` é a distância da letra até o topo da parede, em pixels.",
+ "LEIA": "Valores que o complemento lê; o código só guarda a regra. `ao_soltar.propriedade` é a propriedade personalizada que marca, na coleção do asset, o que fazer quando ela é solta na cena: o valor é a parte da hierarquia liberada com Library Override (SELECTED, CONTENT ou SELECTED_AND_CONTENT, como no menu do Outliner). `marcar.py` grava essa propriedade na Sala lendo este arquivo, e `asset.marcar` em cada peça de nuvem. `ao_soltar.propriedade_do_lugar` é a propriedade que, verdadeira, faz a coleção liberada ficar no lugar dela na biblioteca, e não onde foi solta: as peças de nuvem a têm, a Sala não. `visor` diz como o visor da sala acha a sala (objeto com `propriedade_da_sala`), as câmeras (filhas dela com `propriedade_da_superficie`), o piso (a superfície `superficie_do_piso`, que vai embaixo da fita), o ponto de vista (filho cujo nome começa com `ponto_de_vista`) e os nomes que ele cria: a câmera do olho (`nome_do_olhar`) e a imagem (`nome_da_imagem`). `escala` é a fração da resolução da sala usada ao renderizar; `campo_graus` (padrão, mínimo, máximo), `inclinacao_maxima_graus` e `inclinacao_do_piso_graus` são os mesmos do Visor da sala da Unity. `atraso_s` é quanto o visor espera depois da mudança de quadro para renderizar. `graus_por_pixel` é quanto o olho gira para cada pixel que o mouse ou o trackpad arrasta na vista do olho. `graus_por_passo_da_roda` é quanto o campo de visão abre ou fecha a cada passo da roda do mouse ou da pinça no trackpad, nessa vista. `marca_da_janela` é a propriedade gravada na tela da janela do visor, para o complemento reconhecer a vista do olho; `intervalo_da_janela_s` é de quanto em quanto tempo ele confere se a janela mudou de tamanho, para a vista continuar com o campo de visão pedido. Na vista do olho, o complemento desenha por cima da cena as arestas da sala, a letra de cada parede e o teto: as superfícies são os filhos da sala com nome `prefixo_da_superficie` seguido da superfície (a mesma da câmera), a letra é a última palavra dela, e o teto é o piso levado à altura das paredes. `cor_das_arestas`, `cor_das_letras` e `cor_do_teto` são RGBA de 0 a 1; `letras_acima_do_topo_px` é a distância, em pixels, entre o topo da parede e a letra, que fica acima dele, fora da parede. A fita mostra a sala como o público a vê, com todas as superfícies na mesma escala (pelas medidas em metros do sala.json), e não nos pixels de cada projetor. Nela, as paredes vêm na ordem da sala a partir da `primeira_parede_da_fita` (o padrão; o artista escolhe outra no painel, em *Começar por*), e o piso fica embaixo, centrado sob a parede junto da qual fica a borda de cima da imagem dele (`piso.topo_junto_a`, no sala.json). Por cima da imagem, o complemento desenha o contorno de cada parede e do piso (`cor_das_divisorias`, `espessura_das_divisorias_px`) e a letra de cada parede acima dela, ligados e desligados no painel (*Divisórias*, *Letras*). `fracao_da_area_na_fita` é quanto da área a fita ocupa ao abrir a janela do visor, com folga para as letras acima das paredes. A vista do olho é a sala simulada: a cena fica escondida e cada superfície mostra o pedaço dela na fita, como o público a verá projetada. O olho anda pela sala com W, A, S, D ou as setas, `passo_do_olho_m` metros por toque, e para a `margem_das_paredes_m` metros das paredes. `inverter_arrasto` é o padrão do botão *Inverter arrasto*: ligado, arrastar com o mouse ou o trackpad vira o olho para o lado contrário (para a direita, o olho vira para a esquerda; para cima, olha para baixo); desligado, o olho vira para o lado do arrasto. A porta (`porta` no sala.json) é desenhada na vista do olho e na fita, com o contorno do vão e a barra, em `cor_da_porta` (RGBA) e `espessura_da_porta_px`, ligada e desligada no painel (*Porta*). `cor_fora_da_sala` (RGB de 0 a 1) é o fundo da vista, que só aparece sem o teto.",
  "ao_soltar": {
   "propriedade": "nuvens_ao_soltar",
   "propriedade_do_lugar": "nuvens_no_lugar"
@@ -12,7 +12,11 @@
   "nome_do_olhar": "Olhar do ponto de vista",
   "nome_da_imagem": "Visor da sala",
   "escala": 0.25,
-  "campo_graus": [70.0, 20.0, 160.0],
+  "campo_graus": [
+   70.0,
+   20.0,
+   160.0
+  ],
   "inclinacao_maxima_graus": 89.0,
   "inclinacao_do_piso_graus": 70.0,
   "atraso_s": 0.2,
@@ -21,11 +25,50 @@
   "marca_da_janela": "visor_da_sala",
   "intervalo_da_janela_s": 0.5,
   "prefixo_da_superficie": "Superfície · ",
-  "cor_das_arestas": [1.0, 1.0, 1.0, 0.6],
+  "cor_das_arestas": [
+   1.0,
+   1.0,
+   1.0,
+   0.6
+  ],
   "espessura_das_arestas_px": 1.5,
-  "cor_das_letras": [1.0, 1.0, 1.0, 0.9],
+  "cor_das_letras": [
+   1.0,
+   1.0,
+   1.0,
+   0.9
+  ],
   "tamanho_das_letras_px": 28,
-  "letras_abaixo_do_topo_px": 12,
-  "cor_do_teto": [0.0, 0.0, 0.0, 1.0]
+  "letras_acima_do_topo_px": 12,
+  "cor_do_teto": [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ],
+  "cor_das_divisorias": [
+   1.0,
+   1.0,
+   1.0,
+   0.6
+  ],
+  "espessura_das_divisorias_px": 1.5,
+  "primeira_parede_da_fita": "Parede D",
+  "fracao_da_area_na_fita": 0.92,
+  "cor_da_porta": [
+   1.0,
+   0.75,
+   0.2,
+   0.9
+  ],
+  "espessura_da_porta_px": 2.0,
+  "passo_do_olho_m": 0.25,
+  "inverter_arrasto": true,
+  "margem_das_paredes_m": 0.3,
+  "cor_fora_da_sala": [
+   0.0,
+   0.0,
+   0.0
+  ]
  }
 }
