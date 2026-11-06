@@ -6,8 +6,10 @@ gravadas nelas pelo sala-unity (resolução, recorte, espelhamento, anamorfose);
 
 Na barra lateral da 3D View (N), aba "Sala": atualizar o visor, abrir a janela do visor, acompanhar o quadro, olhar por
 uma superfície e olhar do ponto de vista (uma câmera no olho do público, com giro, inclinação e campo de visão). O botão
-"Visor da sala", no cabeçalho da 3D View, abre a janela do visor. Na vista pela câmera do olho, arrastar com o botão do
-meio do mouse ou com dois dedos no trackpad gira o olho no lugar (giro e inclinação), sem a vista sair da câmera.
+"Visor da sala", no cabeçalho da 3D View, abre a janela do visor: em cima, a vista do olho, livre e sem os desenhos de
+ajuda, no lugar e no rumo da câmera do olho e do formato da janela; embaixo, a fita. Na vista do olho, arrastar com o
+botão do meio do mouse ou com dois dedos no trackpad gira o olho no lugar (giro e inclinação), e a roda ou a pinça
+abrem e fecham o campo de visão.
 
 Serve à sala vinculada direto na cena (as cenas prontas), à liberada com Library Override e à copiada pela Tomada
 modelo. A sala que chegou como instância (um vazio que mostra a coleção) não serve: as câmeras dela não acompanham o
@@ -173,7 +175,71 @@ def olhar(cena: bpy.types.Scene) -> bpy.types.Object:
 def _ao_mudar_o_olhar(_grupo: "VisorDaSala", contexto: bpy.types.Context) -> None:
     if not salas(contexto.scene) and contexto.scene.visor_da_sala.sala is None:
         return
-    olhar(contexto.scene)
+    seguir_o_olho(contexto.scene, olhar(contexto.scene))
+
+
+def _redesenhar_o_olho(_grupo: "VisorDaSala", _contexto: bpy.types.Context) -> None:
+    for area, _regiao in vistas_do_olho():
+        area.tag_redraw()
+
+
+# O Blender desenha a vista livre com um sensor de 72 mm na maior dimensão da área (36 mm vezes o zoom 2 da perspectiva).
+MEIO_SENSOR_DA_VISTA_MM = 36.0
+
+
+def vistas_do_olho() -> list[tuple[bpy.types.Area, bpy.types.Region]]:
+    """As 3D Views das janelas do visor (a tela marcada com `marca_da_janela`), com a região de desenho de cada uma."""
+    vistas = []
+    for janela in bpy.context.window_manager.windows:
+        if not janela.screen.get(VISOR.marca_da_janela):
+            continue
+        for area in janela.screen.areas:
+            if area.type == "VIEW_3D":
+                vistas.append((area, next(r for r in area.regions if r.type == "WINDOW")))
+    return vistas
+
+
+def pos_no_olho(area: bpy.types.Area, regiao: bpy.types.Region, camera: bpy.types.Object, campo: float) -> None:
+    """A vista livre no lugar e no rumo da câmera do olho, ocupando a área inteira, com `campo` graus na vertical. Sem
+    vista pela câmera não há quadro nem faixa fora dele, e o formato é o da janela."""
+    espaco = area.spaces.active
+    r3d = espaco.region_3d
+    largura, altura = max(regiao.width, 1), max(regiao.height, 1)
+    meia_tangente = math.tan(math.radians(campo) / 2.0)
+    espaco.lens = MEIO_SENSOR_DA_VISTA_MM / (meia_tangente * max(largura, altura) / altura)
+    espaco.clip_start, espaco.clip_end = camera.data.clip_start, camera.data.clip_end
+    r3d.view_perspective = "PERSP"
+    r3d.view_distance = 0.0
+    r3d.view_location = camera.matrix_world.translation
+    r3d.view_rotation = camera.matrix_world.to_quaternion()
+    area.tag_redraw()
+
+
+def seguir_o_olho(cena: bpy.types.Scene, camera: bpy.types.Object) -> None:
+    bpy.context.view_layer.update()
+    for area, regiao in vistas_do_olho():
+        pos_no_olho(area, regiao, camera, cena.visor_da_sala.campo)
+
+
+_tamanhos: dict[int, tuple[int, int]] = {}
+
+
+def _acompanhar_as_janelas() -> float | None:
+    """Refaz a vista do olho quando a janela do visor muda de tamanho. Para sozinho quando não há janela do visor."""
+    vistas = vistas_do_olho()
+    if not vistas:
+        _tamanhos.clear()
+        return None
+    for area, regiao in vistas:
+        tamanho = (regiao.width, regiao.height)
+        if _tamanhos.get(area.as_pointer()) != tamanho:
+            _tamanhos[area.as_pointer()] = tamanho
+            cena = bpy.context.window_manager.windows[0].scene
+            try:
+                pos_no_olho(area, regiao, olhar(cena), cena.visor_da_sala.campo)
+            except RuntimeError as erro:
+                print(f"Visor da sala: {erro}")
+    return VISOR.intervalo_da_janela_s
 
 
 def _encaixar_imagem(janela: bpy.types.Window, area: bpy.types.Area) -> None:
@@ -207,6 +273,12 @@ class VisorDaSala(bpy.types.PropertyGroup):
     campo: bpy.props.FloatProperty(name="Campo de visão", description="Campo de visão vertical, em graus",
                                    default=VISOR.campo_padrao, min=VISOR.campo_minimo, max=VISOR.campo_maximo,
                                    update=_ao_mudar_o_olhar)
+    arestas: bpy.props.BoolProperty(name="Arestas da sala", description="Na vista do olho, as bordas das paredes e do piso",
+                                    default=True, update=_redesenhar_o_olho)
+    letras: bpy.props.BoolProperty(name="Letras das paredes", description="Na vista do olho, a letra no topo de cada parede",
+                                   default=True, update=_redesenhar_o_olho)
+    teto: bpy.props.BoolProperty(name="Teto", description="Na vista do olho, o teto da sala, que não recebe projeção",
+                                 default=True, update=_redesenhar_o_olho)
 
 
 class SALA_OT_atualizar_visor(bpy.types.Operator):
@@ -240,6 +312,7 @@ class SALA_OT_abrir_visor(bpy.types.Operator):
 
         bpy.ops.wm.window_new()
         janela = contexto.window_manager.windows[-1]
+        janela.screen[VISOR.marca_da_janela] = True
         area = max(janela.screen.areas, key=lambda a: a.width * a.height)
         area.type = "VIEW_3D"
         antes = set(janela.screen.areas)
@@ -252,10 +325,13 @@ class SALA_OT_abrir_visor(bpy.types.Operator):
         bpy.app.timers.register(lambda: _encaixar_imagem(janela, nova), first_interval=0.0)
 
         vista = area.spaces.active
-        vista.use_local_camera = True
-        vista.camera = camera
-        vista.region_3d.view_perspective = "CAMERA"
         vista.shading.type = "MATERIAL"
+        vista.overlay.show_overlays = False
+        vista.show_gizmo = False
+        regiao = next(r for r in area.regions if r.type == "WINDOW")
+        pos_no_olho(area, regiao, camera, cena.visor_da_sala.campo)
+        if not bpy.app.timers.is_registered(_acompanhar_as_janelas):
+            bpy.app.timers.register(_acompanhar_as_janelas, first_interval=0.0)
         return {"FINISHED"}
 
 
@@ -311,9 +387,13 @@ class SALA_OT_olhar_do_ponto_de_vista(bpy.types.Operator):
 
 
 def _olhando_pelo_olho(contexto: bpy.types.Context) -> bool:
-    """A 3D View está na câmera do olho do público: a câmera local dela ou a da cena."""
+    """A 3D View é a vista do olho do público: a da janela do visor, ou uma vista pela câmera do olho."""
     espaco = contexto.space_data
-    if espaco is None or espaco.type != "VIEW_3D" or espaco.region_3d is None or espaco.region_3d.view_perspective != "CAMERA":
+    if espaco is None or espaco.type != "VIEW_3D" or espaco.region_3d is None:
+        return False
+    if contexto.screen is not None and contexto.screen.get(VISOR.marca_da_janela):
+        return True
+    if espaco.region_3d.view_perspective != "CAMERA":
         return False
     camera = espaco.camera if espaco.use_local_camera else contexto.scene.camera
     return camera is not None and camera.name.startswith(VISOR.nome_do_olhar)
@@ -338,6 +418,15 @@ class SALA_OT_girar_o_olho(bpy.types.Operator):
         return _olhando_pelo_olho(contexto)
 
     def invoke(self, contexto: bpy.types.Context, evento: bpy.types.Event) -> set[str]:
+        visor = contexto.scene.visor_da_sala
+        if evento.type in {"WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            passo = -VISOR.graus_por_passo_da_roda if evento.type == "WHEELUPMOUSE" else VISOR.graus_por_passo_da_roda
+            visor.campo = max(VISOR.campo_minimo, min(VISOR.campo_maximo, visor.campo + passo))
+            return {"FINISHED"}
+        if evento.type == "TRACKPADZOOM":
+            passo = (evento.mouse_y - evento.mouse_prev_y) * VISOR.graus_por_pixel
+            visor.campo = max(VISOR.campo_minimo, min(VISOR.campo_maximo, visor.campo - passo))
+            return {"FINISHED"}
         if evento.type == "TRACKPADPAN":
             _girar_o_olho(contexto.scene, evento.mouse_x - evento.mouse_prev_x, evento.mouse_y - evento.mouse_prev_y)
             return {"FINISHED"}
@@ -398,6 +487,10 @@ class SALA_PT_visor(bpy.types.Panel):
         caixa.prop(visor, "giro")
         caixa.prop(visor, "inclinacao")
         caixa.prop(visor, "campo")
+        linha = caixa.row(align=True)
+        linha.prop(visor, "arestas", toggle=True)
+        linha.prop(visor, "letras", toggle=True)
+        linha.prop(visor, "teto", toggle=True)
 
 
 class SALA_PT_visor_na_imagem(bpy.types.Panel):
@@ -438,7 +531,8 @@ def ao_mudar_o_quadro(cena: bpy.types.Scene, _grafo: object = None) -> None:
 CLASSES = (VisorDaSala, SALA_OT_atualizar_visor, SALA_OT_abrir_visor, SALA_OT_olhar_pela_superficie,
            SALA_OT_olhar_do_ponto_de_vista, SALA_OT_girar_o_olho, SALA_PT_visor, SALA_PT_visor_na_imagem)
 # Na vista pela câmera do olho, estes eventos giram o olho; fora dela, o poll falha e o Blender orbita como sempre.
-EVENTOS_DO_OLHO = (("MIDDLEMOUSE", "PRESS"), ("TRACKPADPAN", "ANY"))
+EVENTOS_DO_OLHO = (("MIDDLEMOUSE", "PRESS"), ("TRACKPADPAN", "ANY"), ("WHEELUPMOUSE", "PRESS"), ("WHEELDOWNMOUSE", "PRESS"),
+                   ("TRACKPADZOOM", "ANY"))
 _atalhos: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 
@@ -457,6 +551,8 @@ def register() -> None:
 
 
 def unregister() -> None:
+    if bpy.app.timers.is_registered(_acompanhar_as_janelas):
+        bpy.app.timers.unregister(_acompanhar_as_janelas)
     for mapa, atalho in _atalhos:
         mapa.keymap_items.remove(atalho)
     _atalhos.clear()
