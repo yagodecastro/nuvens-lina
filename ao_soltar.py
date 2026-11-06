@@ -18,6 +18,7 @@ from . import dados
 SOLTAR = "OBJECT_OT_collection_external_asset_drop"
 LIBERAR_TUDO = "SELECTED_AND_CONTENT"
 PROPRIEDADE = dados.ao_soltar().propriedade
+PROPRIEDADE_DO_LUGAR = dados.ao_soltar().propriedade_do_lugar
 
 _visto: int = 0
 
@@ -46,7 +47,8 @@ def instancia_solta(cena: bpy.types.Scene, ativo: bpy.types.Object | None, sessi
 
 
 def liberar(cena: bpy.types.Scene, camada: bpy.types.ViewLayer, vazio: bpy.types.Object) -> bpy.types.Collection:
-    """Troca o vazio pela coleção liberada, com tudo dentro editável, no mesmo lugar e com o mesmo nome do asset."""
+    """Troca o vazio pela coleção liberada, com tudo dentro editável e com o mesmo nome do asset: onde foi solta ou, com
+    `PROPRIEDADE_DO_LUGAR` verdadeira na coleção (as peças de nuvem), no lugar dela na biblioteca."""
     colecao = vazio.instance_collection
     modo = colecao[PROPRIEDADE]
     if modo != LIBERAR_TUDO:
@@ -57,10 +59,12 @@ def liberar(cena: bpy.types.Scene, camada: bpy.types.ViewLayer, vazio: bpy.types
     # recebem a mesma conta, para a sala ficar onde foi solta.
     lugar = vazio.matrix_world @ Matrix.Translation(-colecao.instance_offset)
     liberada = colecao.override_hierarchy_create(cena, camada, reference=vazio, do_fully_editable=True)
+    bpy.data.objects.remove(vazio)
+    if colecao.get(PROPRIEDADE_DO_LUGAR, False):
+        return liberada
     for objeto in liberada.all_objects:
         if objeto.parent is None:
             objeto.matrix_world = lugar @ objeto.matrix_world
-    bpy.data.objects.remove(vazio)
     return liberada
 
 

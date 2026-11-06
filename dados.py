@@ -9,6 +9,7 @@ ARQUIVO = Path(__file__).resolve().parent / "dados.json"
 @dataclass(frozen=True)
 class AoSoltar:
     propriedade: str
+    propriedade_do_lugar: str
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,8 @@ def _tabela(arquivo: Path) -> dict[str, dict[str, object]]:
 
 
 def ao_soltar(arquivo: Path = ARQUIVO) -> AoSoltar:
-    return AoSoltar(str(_tabela(arquivo)["ao_soltar"]["propriedade"]))
+    a = _tabela(arquivo)["ao_soltar"]
+    return AoSoltar(str(a["propriedade"]), str(a["propriedade_do_lugar"]))
 
 
 def visor(arquivo: Path = ARQUIVO) -> Visor:
