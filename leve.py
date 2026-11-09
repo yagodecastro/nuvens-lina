@@ -1,5 +1,5 @@
 """Pontos na janela: a janela 3D desenha só uma parte dos pontos das nuvens, para navegar e tocar a animação mais rápido; o
-render (F12, render.py) e o visor da sala saem com todos.
+render (F12, render.py) e o visor da sala não mudam: lá vale só a entrada `Pontos no render (%)` de cada peça.
 
 Os controles, com nomes, limites e valores de partida no dados.json (`modo_leve`), ficam na aba Sala e num menu ao lado do
 controle geral, no cabeçalho da 3D View:
@@ -224,7 +224,7 @@ DESCRICOES = {
     "raio_do_foco_m": "Perto do centro da vista (em torno do qual ela gira), todos os pontos; 0 desliga o foco",
     "pontos_fora_do_foco": "A parte dos pontos longe do foco, nunca acima dos Pontos na janela; 0 mostra só o foco",
 }
-FIM_DA_DESCRICAO = ". O render (F12 e o visor da sala) sai sempre com todos, e o valor não é gravado no arquivo"
+FIM_DA_DESCRICAO = ". Não muda o render (F12 e o visor da sala), e o valor não é gravado no arquivo"
 UNIDADES = {"pontos_na_janela": "PERCENTAGE", "pontos_fora_do_foco": "PERCENTAGE", "raio_do_foco_m": "NONE"}
 CLASSES = (SALA_PT_pontos_na_janela, SALA_PT_pontos_na_janela_menu)
 HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar),
