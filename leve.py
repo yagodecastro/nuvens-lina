@@ -194,7 +194,7 @@ def _desenhar_controles(layout: bpy.types.UILayout, contexto: bpy.types.Context)
 def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
     linha = menu.layout.row(align=True)
     linha.ui_units_x = LEVE.largura_no_cabecalho
-    linha.prop(contexto.window_manager, "pontos_na_janela", slider=True)
+    linha.prop(contexto.window_manager, "pontos_na_janela", text=LEVE.rotulo_no_cabecalho, slider=True)
     menu.layout.popover(panel=SALA_PT_pontos_na_janela_menu.__name__, text="")
 
 

@@ -49,6 +49,7 @@ class Visor:
     inverter_arrasto: bool
     margem_das_paredes_m: float
     cor_fora_da_sala: tuple[float, float, float]
+    rotulo_no_cabecalho: str
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ class ModoLeve:
     sem_limite_m: float
     intervalo_do_foco_s: float
     espera_do_foco_s: float
+    rotulo_no_cabecalho: str
 
 
 @dataclass(frozen=True)
@@ -177,7 +179,7 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
                  _rgba(v["cor_do_teto"]), _rgba(v["cor_das_divisorias"]), float(v["espessura_das_divisorias_px"]),
                  str(v["primeira_parede_da_fita"]), float(v["fracao_da_area_na_fita"]), _rgba(v["cor_da_porta"]),
                  float(v["espessura_da_porta_px"]), float(v["passo_do_olho_m"]), bool(v["inverter_arrasto"]),
-                 float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]))
+                 float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]), str(v["rotulo_no_cabecalho"]))
 
 
 def _controle(t: dict) -> Controle:
@@ -196,7 +198,7 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), float(m["largura_no_cabecalho"]),
                     _controle(m["pontos"]), _controle(m["raio_do_foco_m"]), _controle(m["pontos_fora_do_foco"]),
                     str(m["nome_da_trava"]), float(m["faixa_de_transicao_m"]), propriedades, float(m["sem_limite_m"]),
-                    float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]))
+                    float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]), str(m["rotulo_no_cabecalho"]))
     if leve.pontos.minimo < 1 or leve.pontos.maximo != 100 or leve.pontos_fora_do_foco.maximo > 100:
         raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100, e os Pontos fora do foco até 100 no máximo")
     if leve.raio_do_foco_m.minimo != 0 or leve.faixa_de_transicao_m <= 0 or leve.intervalo_do_foco_s <= 0:
