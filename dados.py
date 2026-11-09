@@ -54,8 +54,9 @@ class Visor:
 
 @dataclass(frozen=True)
 class Controle:
-    """Um controle dos Pontos na janela: o nome que o artista vê, o valor de partida, os limites e o passo."""
+    """Um controle dos Pontos na janela: o nome que o artista vê, a descrição, o valor de partida, os limites e o passo."""
     nome: str
+    descricao: str
     partida: int
     minimo: int
     maximo: int
@@ -72,6 +73,8 @@ class ModoLeve:
     raio_do_foco_m: Controle          # 0 desliga o foco
     pontos_fora_do_foco: Controle     # em %
     nome_da_trava: str
+    descricao_da_trava: str
+    fim_da_descricao: str             # vai no fim da descrição de cada controle
     faixa_de_transicao_m: float
     propriedades_da_cena: dict[str, str]
     sem_limite_m: float
@@ -183,7 +186,7 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
 
 
 def _controle(t: dict) -> Controle:
-    c = Controle(str(t["nome"]), int(t["partida"]), int(t["minimo"]), int(t["maximo"]), int(t["passo"]))
+    c = Controle(str(t["nome"]), str(t["descricao"]), int(t["partida"]), int(t["minimo"]), int(t["maximo"]), int(t["passo"]))
     if not c.minimo <= c.partida <= c.maximo or c.passo < 1:
         raise ValueError(f"modo_leve: precisa de mínimo <= partida <= máximo e passo de pelo menos 1; veio {c}")
     return c
@@ -197,7 +200,8 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
         raise ValueError(f"modo_leve.propriedades_da_cena: faltam {sorted(faltam)}")
     leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), float(m["largura_no_cabecalho"]),
                     _controle(m["pontos"]), _controle(m["raio_do_foco_m"]), _controle(m["pontos_fora_do_foco"]),
-                    str(m["nome_da_trava"]), float(m["faixa_de_transicao_m"]), propriedades, float(m["sem_limite_m"]),
+                    str(m["nome_da_trava"]), str(m["descricao_da_trava"]), str(m["fim_da_descricao"]),
+                    float(m["faixa_de_transicao_m"]), propriedades, float(m["sem_limite_m"]),
                     float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]), str(m["rotulo_no_cabecalho"]))
     if leve.pontos.minimo < 1 or leve.pontos.maximo != 100 or leve.pontos_fora_do_foco.maximo > 100:
         raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100, e os Pontos fora do foco até 100 no máximo")

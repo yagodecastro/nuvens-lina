@@ -4,7 +4,7 @@ render (F12, render.py) e o visor da sala não mudam: lá vale só a entrada `Po
 Os controles, com nomes, limites e valores de partida no dados.json (`modo_leve`), ficam na aba Sala e num menu ao lado do
 controle geral, no cabeçalho da 3D View:
 - Pontos na janela (%): a parte geral, em tudo; em 100%, sem redução.
-- Raio do foco (m): dentro dessa distância do foco, todos os pontos; 0 desliga o foco.
+- Raio do foco (m): dentro dessa distância do foco, a janela não tira pontos; 0 desliga o foco.
 - Pontos fora do foco (%): além do raio, a parte desce, suave, numa faixa de `faixa_de_transicao_m`, até esse valor, que
   nunca passa dos Pontos na janela; em 0, só o foco aparece.
 - Travar foco: congela o foco onde está, para o artista se afastar e olhar o mesmo lugar de longe.
@@ -218,13 +218,6 @@ class SALA_PT_pontos_na_janela_menu(bpy.types.Panel):
         _desenhar_controles(self.layout, contexto)
 
 
-DESCRICOES = {
-    "pontos_na_janela": "A parte dos pontos de cada nuvem que a janela 3D desenha; 100% desenha todos. Menos pontos, a "
-                        "navegação e a animação ficam mais rápidas",
-    "raio_do_foco_m": "Perto do centro da vista (em torno do qual ela gira), todos os pontos; 0 desliga o foco",
-    "pontos_fora_do_foco": "A parte dos pontos longe do foco, nunca acima dos Pontos na janela; 0 mostra só o foco",
-}
-FIM_DA_DESCRICAO = ". Não muda o render (F12 e o visor da sala), e o valor não é gravado no arquivo"
 UNIDADES = {"pontos_na_janela": "PERCENTAGE", "pontos_fora_do_foco": "PERCENTAGE", "raio_do_foco_m": "NONE"}
 CLASSES = (SALA_PT_pontos_na_janela, SALA_PT_pontos_na_janela_menu)
 HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar),
@@ -237,11 +230,10 @@ def register() -> None:
     for nome, c in CONTROLES.items():
         setattr(bpy.types.WindowManager, nome, bpy.props.IntProperty(
             name=c.nome, subtype=UNIDADES[nome], default=c.partida, min=c.minimo, max=c.maximo, step=c.passo,
-            update=_ao_mudar, description=DESCRICOES[nome] + FIM_DA_DESCRICAO))
+            update=_ao_mudar, description=c.descricao + LEVE.fim_da_descricao))
     bpy.types.WindowManager.travar_foco = bpy.props.BoolProperty(
         name=LEVE.nome_da_trava, default=False, update=_ao_mudar,
-        description="Congela o foco onde está, para se afastar e olhar o mesmo lugar de longe; solto, o foco segue o "
-                    "centro da vista")
+        description=LEVE.descricao_da_trava)
     bpy.types.VIEW3D_HT_header.append(_no_cabecalho)
     for lista, funcao in HANDLERS:
         lista.append(funcao)
