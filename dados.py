@@ -52,14 +52,30 @@ class Visor:
 
 
 @dataclass(frozen=True)
+class Controle:
+    """Um controle dos Pontos na janela: o nome que o artista vê, o valor de partida, os limites e o passo."""
+    nome: str
+    partida: int
+    minimo: int
+    maximo: int
+    passo: int
+
+
+@dataclass(frozen=True)
 class ModoLeve:
-    propriedade_da_cena: str
+    propriedade_da_cena: str          # a fração perto da vista; as outras ficam em propriedades_da_cena
     nome_do_no: str
     semente: int
-    pontos_de_partida_pct: int
-    pontos_minimo_pct: int
-    passo_pct: int
     largura_no_cabecalho: float
+    pontos: Controle                  # em %
+    raio_do_foco_m: Controle          # 0 desliga o foco
+    pontos_fora_do_foco: Controle     # em %
+    nome_da_trava: str
+    faixa_de_transicao_m: float
+    propriedades_da_cena: dict[str, str]
+    sem_limite_m: float
+    intervalo_do_foco_s: float
+    espera_do_foco_s: float
 
 
 @dataclass(frozen=True)
@@ -164,12 +180,27 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
                  float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]))
 
 
+def _controle(t: dict) -> Controle:
+    c = Controle(str(t["nome"]), int(t["partida"]), int(t["minimo"]), int(t["maximo"]), int(t["passo"]))
+    if not c.minimo <= c.partida <= c.maximo or c.passo < 1:
+        raise ValueError(f"modo_leve: precisa de mínimo <= partida <= máximo e passo de pelo menos 1; veio {c}")
+    return c
+
+
 def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     m = _tabela(arquivo)["modo_leve"]
-    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), int(m["pontos_de_partida_pct"]),
-                    int(m["pontos_minimo_pct"]), int(m["passo_pct"]), float(m["largura_no_cabecalho"]))
-    if not 1 <= leve.pontos_minimo_pct <= leve.pontos_de_partida_pct <= 100 or leve.passo_pct < 1:
-        raise ValueError(f"modo_leve: precisa de 1 <= mínimo <= partida <= 100 e passo de pelo menos 1; veio {leve}")
+    propriedades = {str(k): str(v) for k, v in m["propriedades_da_cena"].items()}
+    faltam = {"foco", "raio_do_foco_m", "fim_da_transicao_m", "fracao_fora_do_foco"} - set(propriedades)
+    if faltam:
+        raise ValueError(f"modo_leve.propriedades_da_cena: faltam {sorted(faltam)}")
+    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), float(m["largura_no_cabecalho"]),
+                    _controle(m["pontos"]), _controle(m["raio_do_foco_m"]), _controle(m["pontos_fora_do_foco"]),
+                    str(m["nome_da_trava"]), float(m["faixa_de_transicao_m"]), propriedades, float(m["sem_limite_m"]),
+                    float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]))
+    if leve.pontos.minimo < 1 or leve.pontos.maximo != 100 or leve.pontos_fora_do_foco.maximo > 100:
+        raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100, e os Pontos fora do foco até 100 no máximo")
+    if leve.raio_do_foco_m.minimo != 0 or leve.faixa_de_transicao_m <= 0 or leve.intervalo_do_foco_s <= 0:
+        raise ValueError("modo_leve: o raio do foco começa em 0 (desligado), e a faixa e o intervalo são maiores que 0")
     return leve
 
 
