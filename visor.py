@@ -584,7 +584,7 @@ class SALA_OT_girar_o_olho(bpy.types.Operator):
 
 
 def _botao_no_cabecalho(menu: bpy.types.Header, _contexto: bpy.types.Context) -> None:
-    menu.layout.operator(SALA_OT_abrir_visor.bl_idname, text="Visor da sala", icon="WINDOW")
+    menu.layout.operator(SALA_OT_abrir_visor.bl_idname, text=VISOR.rotulo_no_cabecalho, icon="WINDOW")
 
 
 def _opcoes_da_fita(layout: bpy.types.UILayout, visor: VisorDaSala) -> None:
