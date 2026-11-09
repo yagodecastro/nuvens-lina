@@ -56,8 +56,10 @@ class ModoLeve:
     propriedade_da_cena: str
     nome_do_no: str
     semente: int
-    fracao: float
-    fracao_minima: float
+    pontos_de_partida_pct: int
+    pontos_minimo_pct: int
+    passo_pct: int
+    largura_no_cabecalho: float
 
 
 @dataclass(frozen=True)
@@ -164,10 +166,10 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
 
 def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     m = _tabela(arquivo)["modo_leve"]
-    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), float(m["fracao"]),
-                    float(m["fracao_minima"]))
-    if not 0 < leve.fracao_minima <= leve.fracao <= 1:
-        raise ValueError(f"modo_leve: a fração precisa estar entre a fração mínima (acima de 0) e 1; veio {leve}")
+    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), int(m["pontos_de_partida_pct"]),
+                    int(m["pontos_minimo_pct"]), int(m["passo_pct"]), float(m["largura_no_cabecalho"]))
+    if not 1 <= leve.pontos_minimo_pct <= leve.pontos_de_partida_pct <= 100 or leve.passo_pct < 1:
+        raise ValueError(f"modo_leve: precisa de 1 <= mínimo <= partida <= 100 e passo de pelo menos 1; veio {leve}")
     return leve
 
 

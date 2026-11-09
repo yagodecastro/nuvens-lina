@@ -1,13 +1,15 @@
-"""Modo leve: a janela 3D desenha só uma fração dos pontos das nuvens, para tocar a animação mais rápido; o render sai com todos.
+"""Pontos na janela: a janela 3D desenha só uma parte dos pontos das nuvens, para tocar a animação mais rápido; o render sai
+com todos.
 
-Ligado, grava em cada cena aberta a propriedade `modo_leve.propriedade_da_cena` de dados.json com a fração do painel;
-desligado, apaga a propriedade. Quem lê é o grupo "Pontos da nuvem" de cada peça (pontos.reduzir_na_janela, no
+Um controle só, de `modo_leve.pontos_minimo_pct` a 100% (dados.json), no cabeçalho da 3D View e na aba Sala. Abaixo de 100%,
+grava em cada cena aberta a propriedade `modo_leve.propriedade_da_cena` com a fração; em 100%, apaga a propriedade, e a
+janela mostra a nuvem inteira. Quem lê é o grupo "Pontos da nuvem" de cada peça (pontos.reduzir_na_janela, no
 nuvens-blender), por um driver que só pesa na janela: no render, o nó Is Viewport deixa passar todos os pontos. Assim o
 complemento não mexe na peça, que chega vinculada da biblioteca e não se edita da cena, nem na tomada do artista.
 
-Nada disso vai para o arquivo: o botão e a fração ficam no Window Manager, que o Blender não grava, e a propriedade sai das
-cenas antes de salvar e volta logo depois. Ao abrir outro arquivo, o Modo leve continua como estava e vale para ele.
-Peça montada antes do Modo leve não tem o driver e continua inteira na janela; o painel avisa quando nenhuma peça o tem.
+Nada disso vai para o arquivo: o controle fica no Window Manager, que o Blender não grava, e a propriedade sai das cenas
+antes de salvar e volta logo depois. Ao abrir outro arquivo, o valor continua o mesmo e vale para ele. Peça montada antes
+disso não tem o driver e continua inteira na janela; o painel avisa quando nenhuma peça o tem.
 """
 import bpy
 
@@ -21,6 +23,11 @@ def _redesenhar() -> None:
         for area in janela.screen.areas:
             if area.type == "VIEW_3D":
                 area.tag_redraw()
+
+
+def grupos_com_modo_leve() -> list[bpy.types.NodeTree]:
+    """Os grupos de pontos carregados (das peças vinculadas ou locais) que obedecem aos Pontos na janela."""
+    return [g for g in bpy.data.node_groups if g.bl_idname == "GeometryNodeTree" and LEVE.nome_do_no in g.nodes]
 
 
 def gravar_nas_cenas(fracao: float | None) -> None:
@@ -40,17 +47,17 @@ def gravar_nas_cenas(fracao: float | None) -> None:
 
 
 def aplicar() -> None:
-    estado = bpy.context.window_manager.modo_leve
-    gravar_nas_cenas(estado.fracao if estado.ligado else None)
+    pontos = bpy.context.window_manager.pontos_na_janela
+    gravar_nas_cenas(None if pontos >= 100 else pontos / 100)
     _redesenhar()
 
 
-# O Window Manager volta ao padrão quando outro arquivo é aberto; a sessão guarda o botão e a fração para devolvê-los.
-_na_sessao: dict[str, object] = {}
+# O Window Manager volta ao padrão quando outro arquivo é aberto; a sessão guarda o valor para devolvê-lo.
+_na_sessao: dict[str, int] = {}
 
 
-def _ao_mudar(grupo: "ModoLeve", _contexto: bpy.types.Context) -> None:
-    _na_sessao.update(ligado=grupo.ligado, fracao=grupo.fracao)
+def _ao_mudar(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
+    _na_sessao["pontos"] = gerenciador.pontos_na_janela
     aplicar()
 
 
@@ -66,64 +73,44 @@ def _depois_de_salvar(_arquivo: str, _grafo: object = None) -> None:
 
 @bpy.app.handlers.persistent
 def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
-    """O arquivo aberto segue o botão como estava antes de abri-lo."""
-    estado = bpy.context.window_manager.modo_leve
-    if _na_sessao and (estado.ligado, estado.fracao) != (_na_sessao["ligado"], _na_sessao["fracao"]):
-        ligado, fracao = _na_sessao["ligado"], _na_sessao["fracao"]   # cada update abaixo regrava _na_sessao
-        estado.fracao = fracao
-        estado.ligado = ligado
-        aplicar()
+    """O arquivo aberto segue o valor de antes de abri-lo."""
+    gerenciador = bpy.context.window_manager
+    if "pontos" in _na_sessao and gerenciador.pontos_na_janela != _na_sessao["pontos"]:
+        gerenciador.pontos_na_janela = _na_sessao["pontos"]   # o update grava nas cenas
         return
     aplicar()
 
 
-def grupos_com_modo_leve() -> list[bpy.types.NodeTree]:
-    """Os grupos de pontos carregados (das peças vinculadas ou locais) que sabem obedecer ao Modo leve."""
-    return [g for g in bpy.data.node_groups if g.bl_idname == "GeometryNodeTree" and LEVE.nome_do_no in g.nodes]
+def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
+    linha = menu.layout.row(align=True)
+    linha.ui_units_x = LEVE.largura_no_cabecalho
+    linha.prop(contexto.window_manager, "pontos_na_janela", slider=True)
 
 
-class ModoLeve(bpy.types.PropertyGroup):
-    ligado: bpy.props.BoolProperty(
-        name="Modo leve", update=_ao_mudar,
-        description="Na janela 3D, desenha só uma parte dos pontos das nuvens, para a animação tocar mais rápido. "
-                    "O render (F12 e o visor da sala) sai sempre com todos os pontos, e nada disso é gravado no arquivo")
-    fracao: bpy.props.FloatProperty(
-        name="Pontos na janela", subtype="FACTOR", default=LEVE.fracao, min=LEVE.fracao_minima, max=1.0, update=_ao_mudar,
-        description="A parte dos pontos de cada nuvem que a janela desenha com o Modo leve ligado; 1 desenha todos")
-
-
-def _botao_no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
-    menu.layout.prop(contexto.window_manager.modo_leve, "ligado", text="Modo leve", icon="MOD_DECIM", toggle=True)
-
-
-class SALA_PT_modo_leve(bpy.types.Panel):
-    bl_label = "Modo leve"
+class SALA_PT_pontos_na_janela(bpy.types.Panel):
+    bl_label = "Pontos na janela"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Sala"
 
-    def draw_header(self, contexto: bpy.types.Context) -> None:
-        self.layout.prop(contexto.window_manager.modo_leve, "ligado", text="")
-
     def draw(self, contexto: bpy.types.Context) -> None:
-        estado = contexto.window_manager.modo_leve
-        coluna = self.layout.column()
-        coluna.active = estado.ligado
-        coluna.prop(estado, "fracao", slider=True)
+        self.layout.prop(contexto.window_manager, "pontos_na_janela", slider=True)
         if not grupos_com_modo_leve():
-            self.layout.label(text="As peças desta cena são de antes do Modo leve", icon="INFO")
+            self.layout.label(text="As peças desta cena são de antes deste controle", icon="INFO")
 
 
-CLASSES = (ModoLeve, SALA_PT_modo_leve)
 HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar),
             (bpy.app.handlers.load_post, _ao_abrir))
 
 
 def register() -> None:
-    for classe in CLASSES:
-        bpy.utils.register_class(classe)
-    bpy.types.WindowManager.modo_leve = bpy.props.PointerProperty(type=ModoLeve)
-    bpy.types.VIEW3D_HT_header.append(_botao_no_cabecalho)
+    bpy.utils.register_class(SALA_PT_pontos_na_janela)
+    bpy.types.WindowManager.pontos_na_janela = bpy.props.IntProperty(
+        name="Pontos na janela", subtype="PERCENTAGE", default=LEVE.pontos_de_partida_pct, min=LEVE.pontos_minimo_pct,
+        max=100, step=LEVE.passo_pct, update=_ao_mudar,
+        description="A parte dos pontos de cada nuvem que a janela 3D desenha; 100% desenha todos. Menos pontos, a animação "
+                    "toca mais rápido. O render (F12 e o visor da sala) sai sempre com todos, e o valor não é gravado no arquivo")
+    bpy.types.VIEW3D_HT_header.append(_no_cabecalho)
     for lista, funcao in HANDLERS:
         lista.append(funcao)
 
@@ -132,7 +119,6 @@ def unregister() -> None:
     for lista, funcao in HANDLERS:
         lista.remove(funcao)
     gravar_nas_cenas(None)
-    bpy.types.VIEW3D_HT_header.remove(_botao_no_cabecalho)
-    del bpy.types.WindowManager.modo_leve
-    for classe in reversed(CLASSES):
-        bpy.utils.unregister_class(classe)
+    bpy.types.VIEW3D_HT_header.remove(_no_cabecalho)
+    del bpy.types.WindowManager.pontos_na_janela
+    bpy.utils.unregister_class(SALA_PT_pontos_na_janela)
