@@ -52,6 +52,15 @@ class Visor:
 
 
 @dataclass(frozen=True)
+class ModoLeve:
+    propriedade_da_cena: str
+    nome_do_no: str
+    semente: int
+    fracao: float
+    fracao_minima: float
+
+
+@dataclass(frozen=True)
 class Superficie:
     nome: str
     x_px: int          # o canto de cima à esquerda do pedaço do master que é dela, com y a partir de cima
@@ -151,6 +160,15 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
                  str(v["primeira_parede_da_fita"]), float(v["fracao_da_area_na_fita"]), _rgba(v["cor_da_porta"]),
                  float(v["espessura_da_porta_px"]), float(v["passo_do_olho_m"]), bool(v["inverter_arrasto"]),
                  float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]))
+
+
+def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
+    m = _tabela(arquivo)["modo_leve"]
+    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), float(m["fracao"]),
+                    float(m["fracao_minima"]))
+    if not 0 < leve.fracao_minima <= leve.fracao <= 1:
+        raise ValueError(f"modo_leve: a fração precisa estar entre a fração mínima (acima de 0) e 1; veio {leve}")
+    return leve
 
 
 def sala(arquivo: Path = ARQUIVO_DA_SALA) -> Sala:
