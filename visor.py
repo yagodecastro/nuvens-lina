@@ -11,8 +11,8 @@ O olho do público não é um objeto: é o lugar, o giro, a inclinação e o cam
 a partir do ponto de vista da sala, e a vista da janela do visor é posta nele como uma 3D View qualquer.
 Na barra lateral da 3D View (N), aba "Sala", painel "Visor da sala": abrir a janela do visor e o olho. O shading do visor é
 o da sala simulada, no cabeçalho dela, como em qualquer 3D View.
-O botão "Visor da sala", no cabeçalho da 3D View, abre a janela do visor: em cima, a vista do olho, no formato da janela;
-embaixo, a fita. A vista do olho é a sala simulada: a cena fica escondida, e cada
+Os botões Sala e Fita, no cabeçalho da 3D View, abrem cada um a sua janela: a sala simulada, vista do olho, no formato
+da janela, e a fita. A vista do olho é a sala simulada: a cena fica escondida, e cada
 superfície mostra o pedaço dela na fita (marcas.py), como o público verá a projeção. Nela, arrastar com o botão do meio
 do mouse ou com dois dedos no trackpad gira o olho (giro e inclinação), a roda ou a pinça abrem e fecham o campo de visão,
 e W, A, S, D ou as setas andam com o olho pela sala.
@@ -263,10 +263,10 @@ _tamanhos: dict[int, tuple[int, int]] = {}
 def _acompanhar_as_janelas() -> float | None:
     """Refaz a vista do olho e encaixa a fita de novo quando a janela do visor muda de tamanho. Para sozinho quando não há
     janela do visor."""
-    vistas = vistas_do_olho()
-    if not vistas:
+    if not any(janela.screen.get(VISOR.marca_da_janela) for janela in bpy.context.window_manager.windows):
         _tamanhos.clear()
         return None
+    vistas = vistas_do_olho()
     for janela in bpy.context.window_manager.windows:
         if not janela.screen.get(VISOR.marca_da_janela):
             continue
@@ -341,10 +341,25 @@ class VisorDaSala(bpy.types.PropertyGroup):
                                              update=_redesenhar_o_olho_e_a_fita)
 
 
+def _janela_nova(tipo: str) -> tuple[bpy.types.Window, bpy.types.Area]:
+    """Uma janela nova com uma área só, do `tipo` dado, marcada como janela do visor."""
+    bpy.ops.wm.window_new()
+    janela = bpy.context.window_manager.windows[-1]
+    janela.screen[VISOR.marca_da_janela] = True
+    area = max(janela.screen.areas, key=lambda a: a.width * a.height)
+    for outra in [a for a in janela.screen.areas if a != area]:
+        with bpy.context.temp_override(window=janela, screen=janela.screen, area=outra):
+            bpy.ops.screen.area_close()
+    area.type = tipo
+    if not bpy.app.timers.is_registered(_acompanhar_as_janelas):
+        bpy.app.timers.register(_acompanhar_as_janelas, first_interval=0.0)
+    return janela, area
+
+
 class SALA_OT_abrir_visor(bpy.types.Operator):
     bl_idname = "sala.abrir_visor"
-    bl_label = "Abrir visor"
-    bl_description = "Abre uma janela com a sala simulada em cima, vista do olho do público, e a fita com o piso embaixo"
+    bl_label = "Sala"
+    bl_description = "Abre uma janela com a sala simulada, vista do olho do público"
 
     def execute(self, contexto: bpy.types.Context) -> set[str]:
         cena = contexto.scene
@@ -356,26 +371,32 @@ class SALA_OT_abrir_visor(bpy.types.Operator):
         except RuntimeError as erro:
             self.report({"ERROR"}, str(erro))
             return {"CANCELLED"}
-        imagem = ao_vivo.tela_da_fita(cena)
-
-        bpy.ops.wm.window_new()
-        janela = contexto.window_manager.windows[-1]
-        janela.screen[VISOR.marca_da_janela] = True
-        area = max(janela.screen.areas, key=lambda a: a.width * a.height)
-        area.type = "VIEW_3D"
-        antes = set(janela.screen.areas)
-        with contexto.temp_override(window=janela, screen=janela.screen, area=area):
-            bpy.ops.screen.area_split(direction="HORIZONTAL", factor=0.4)
-        # A área de antes fica em cima, e a nova, com a fração pedida, embaixo.
-        nova = next(a for a in janela.screen.areas if a not in antes)
-        nova.type = "IMAGE_EDITOR"
-        nova.spaces.active.image = imagem
-        # A sala simulada: a cena desenhada nela dá as texturas das superfícies, que a cobrem (ao_vivo.py, marcas.py).
+        ao_vivo.criar_a_fonte(contexto)
+        _janela, area = _janela_nova("VIEW_3D")
         ao_vivo.preparar_a_vista(area)
         regiao = next(r for r in area.regions if r.type == "WINDOW")
         pos_no_olho(area, regiao, olho_, cena.visor_da_sala.campo)
-        if not bpy.app.timers.is_registered(_acompanhar_as_janelas):
-            bpy.app.timers.register(_acompanhar_as_janelas, first_interval=0.0)
+        ao_vivo.seguir()
+        return {"FINISHED"}
+
+
+class SALA_OT_abrir_fita(bpy.types.Operator):
+    bl_idname = "sala.abrir_fita"
+    bl_label = "Fita"
+    bl_description = "Abre uma janela com a fita: as quatro paredes lado a lado e o piso embaixo, como a sala aberta no chão"
+
+    def execute(self, contexto: bpy.types.Context) -> set[str]:
+        cena = contexto.scene
+        from . import ao_vivo
+        try:
+            cameras_da_sala(sala_do_visor(cena))
+        except RuntimeError as erro:
+            self.report({"ERROR"}, str(erro))
+            return {"CANCELLED"}
+        imagem = ao_vivo.tela_da_fita(cena)
+        ao_vivo.criar_a_fonte(contexto)
+        _janela, area = _janela_nova("IMAGE_EDITOR")
+        area.spaces.active.image = imagem
         ao_vivo.seguir()
         return {"FINISHED"}
 
@@ -460,7 +481,9 @@ class SALA_OT_girar_o_olho(bpy.types.Operator):
 def _botao_no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
     if contexto.screen is not None and contexto.screen.get(VISOR.marca_da_janela):
         return
-    menu.layout.operator(SALA_OT_abrir_visor.bl_idname, text=VISOR.rotulo_no_cabecalho, icon="WINDOW")
+    linha = menu.layout.row(align=True)
+    linha.operator(SALA_OT_abrir_visor.bl_idname, text=VISOR.rotulo_no_cabecalho, icon="WINDOW")
+    linha.operator(SALA_OT_abrir_fita.bl_idname, text=VISOR.rotulo_da_fita_no_cabecalho, icon="IMAGE_DATA")
 
 
 def _opcoes_da_fita(layout: bpy.types.UILayout, visor: VisorDaSala) -> None:
@@ -525,7 +548,9 @@ class SALA_PT_visor(bpy.types.Panel):
         visor = contexto.scene.visor_da_sala
         if len(salas(contexto.scene)) > 1:
             layout.prop(visor, "sala")
-        layout.operator(SALA_OT_abrir_visor.bl_idname, icon="WINDOW")
+        linha = layout.row(align=True)
+        linha.operator(SALA_OT_abrir_visor.bl_idname, icon="WINDOW")
+        linha.operator(SALA_OT_abrir_fita.bl_idname, icon="IMAGE_DATA")
         layout.prop(visor, "escala")
         _opcoes_da_fita(layout, visor)
         try:
@@ -565,7 +590,7 @@ class SALA_PT_visor_na_imagem(bpy.types.Panel):
         _opcoes_da_fita(self.layout, contexto.scene.visor_da_sala)
 
 
-CLASSES = (VisorDaSala, SALA_OT_abrir_visor, SALA_OT_encarar, SALA_OT_girar_o_olho, SALA_OT_andar_o_olho,
+CLASSES = (VisorDaSala, SALA_OT_abrir_visor, SALA_OT_abrir_fita, SALA_OT_encarar, SALA_OT_girar_o_olho, SALA_OT_andar_o_olho,
            SALA_OT_olho_no_centro, SALA_PT_visor, SALA_PT_visor_na_imagem)
 # Na vista do olho, estes eventos giram o olho; fora dela, o poll falha e o Blender orbita como sempre.
 EVENTOS_DO_OLHO = (("MIDDLEMOUSE", "PRESS"), ("TRACKPADPAN", "ANY"), ("WHEELUPMOUSE", "PRESS"), ("WHEELDOWNMOUSE", "PRESS"),
