@@ -11,6 +11,10 @@ só aparece nela no quadro em que as texturas são desenhadas, e as superfícies
 olho está dentro da sala; no resto do tempo ela fica escondida, e girar o olho não desenha a cena. O Rendered só aparece entre os shadings do visor quando o motor da
 cena desenha fora da tela (Eevee, Workbench); com o Cycles, sairia preto. Para ver a fita com o render da cena, o painel
 tem Renderizar a fita (visor.atualizar).
+
+No Material Preview e no Rendered do Eevee, o visor desenha com `passadas_do_visor` passadas, e não com as da cena: fora da
+tela, o Eevee faz todas de uma vez para cada superfície (com 16, segundos por parede), enquanto a janela faz uma por quadro.
+As da cena voltam logo depois do desenho.
 """
 import bpy
 import gpu
@@ -21,9 +25,11 @@ from .visor import SALA, VISOR
 
 # Motores que desenham em Rendered fora da tela; com os outros, o visor não oferece o Rendered.
 MOTORES_DA_VISTA = {"BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"}
+# Shadings que o Eevee desenha. Fora da tela, ele faz todas as passadas de uma vez, e não uma por quadro como na janela.
+SHADINGS_DO_EEVEE = {"MATERIAL", "RENDERED"}
 
 _texturas: dict[str, gpu.types.GPUOffScreen] = {}
-_estado: dict = {"sujo": False, "assinatura": None, "desenhando": False}
+_estado: dict = {"sujo": False, "assinatura": None, "desenhando": False, "passadas_da_cena": None, "ignorar_a_troca": False}
 _desenhos: list[tuple[type, object]] = []
 
 
@@ -64,9 +70,34 @@ def mostrar_a_cena(area: bpy.types.Area, mostrar: bool) -> None:
             setattr(espaco, propriedade.identifier, mostrar)
 
 
+def _trocar_as_passadas(cena: bpy.types.Scene, passadas: int) -> None:
+    """A troca refaz o grafo da cena inteira; a atualização que ela produz não pede outro desenho."""
+    if cena.eevee.taa_samples == passadas:
+        return
+    cena.eevee.taa_samples = passadas
+    _estado["ignorar_a_troca"] = True
+
+
+def _baixar_as_passadas(cena: bpy.types.Scene) -> None:
+    if shading_do_visor(cena) not in SHADINGS_DO_EEVEE:
+        return
+    if _estado["passadas_da_cena"] is None:
+        _estado["passadas_da_cena"] = cena.eevee.taa_samples
+    _trocar_as_passadas(cena, VISOR.passadas_do_visor)
+
+
+def _devolver_as_passadas(cena: bpy.types.Scene) -> None:
+    if _estado["passadas_da_cena"] is None:
+        return
+    _trocar_as_passadas(cena, _estado["passadas_da_cena"])
+    _estado["passadas_da_cena"] = None
+
+
 def _esconder_a_cena() -> None:
     for area in vistas():
         mostrar_a_cena(area, False)
+    if bpy.context.window_manager.windows:
+        _devolver_as_passadas(bpy.context.window_manager.windows[0].scene)
     return None
 
 
@@ -152,6 +183,7 @@ def _refazer() -> None:
         mostrar_a_cena(area, True)
         _copiar_shading(origem, area.spaces.active, shading_do_visor(cena))
     _estado["assinatura"] = _assinatura(origem, shading_do_visor(cena))
+    _baixar_as_passadas(cena)
     tela_da_fita(cena)
     _estado["sujo"] = True
     for area in vistas():
@@ -268,6 +300,9 @@ def _muda_as_superficies(grafo: bpy.types.Depsgraph) -> bool:
 
 @bpy.app.handlers.persistent
 def _ao_mudar(_cena: bpy.types.Scene, grafo: bpy.types.Depsgraph | None = None) -> None:
+    if _estado["ignorar_a_troca"]:
+        _estado["ignorar_a_troca"] = False
+        return
     if not vistas() or (grafo is not None and not _muda_as_superficies(grafo)):
         return
     tela = bpy.context.screen
