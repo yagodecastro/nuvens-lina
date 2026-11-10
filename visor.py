@@ -1,14 +1,18 @@
-"""Visor da sala: a fita das quatro paredes com o piso embaixo, como o público vai ver a sala.
+"""Visor da sala, a parte do editor: a fita das quatro paredes com o piso embaixo, como o público vai ver a sala, e a
+sala simulada vista do olho do público. Não cria nada no arquivo do artista além da imagem da fita; o que sai pelo motor
+da cena e as câmeras ficam em renderizar.py.
 
-Renderiza a cena pelas cinco câmeras da sala, com o motor e os ajustes de render da cena, numa fração do tamanho, e junta
-as imagens numa só, que se vê num Image Editor: a sala aberta no chão, com todas as superfícies na mesma escala, pelas
-medidas em metros do sala.json, e não nos pixels de cada projetor (o piso tem menos pixels por metro que as paredes). As
-câmeras são as da Sala, que precisam bater com o sala.json. Os nomes e limites, de dados.json.
+A fita fica num Image Editor: a sala aberta no chão, com todas as superfícies na mesma escala, pelas medidas em metros do
+sala.json, e não nos pixels de cada projetor (o piso tem menos pixels por metro que as paredes). Ela é desenhada ao vivo,
+como a 3D View (ao_vivo.py). As câmeras são as da Sala, que precisam bater com o sala.json. Os nomes e limites, de
+dados.json.
 
-Na barra lateral da 3D View (N), aba "Sala": atualizar o visor, abrir a janela do visor, acompanhar o quadro, olhar por
-uma superfície e olhar do ponto de vista (uma câmera no olho do público, com lugar, giro, inclinação e campo de visão).
-O botão "Visor da sala", no cabeçalho da 3D View, abre a janela do visor: em cima, a vista do olho, no lugar e no rumo da
-câmera do olho e do formato da janela; embaixo, a fita. A vista do olho é a sala simulada: a cena fica escondida, e cada
+O olho do público não é um objeto: é o lugar, o giro, a inclinação e o campo de visão guardados na cena (`visor_da_sala`),
+a partir do ponto de vista da sala, e a vista da janela do visor é posta nele como uma 3D View qualquer.
+Na barra lateral da 3D View (N), aba "Sala", painel "Visor da sala": abrir a janela do visor e o olho. O shading do visor é
+o da sala simulada, no cabeçalho dela, como em qualquer 3D View.
+Os botões Sala e Fita, no cabeçalho da 3D View, abrem cada um a sua janela: a sala simulada, vista do olho, no formato
+da janela, e a fita. A vista do olho é a sala simulada: a cena fica escondida, e cada
 superfície mostra o pedaço dela na fita (marcas.py), como o público verá a projeção. Nela, arrastar com o botão do meio
 do mouse ou com dois dedos no trackpad gira o olho (giro e inclinação), a roda ou a pinça abrem e fecham o campo de visão,
 e W, A, S, D ou as setas andam com o olho pela sala.
@@ -18,13 +22,11 @@ modelo. A sala que chegou como instância (um vazio que mostra a coleção) não
 vazio, e o visor pede o Library Override.
 """
 import math
-import os
-import tempfile
 
 import bpy
-import numpy as np
+from mathutils import Euler, Matrix
 
-from . import dados, marcadores
+from . import dados
 
 VISOR = dados.visor()
 SALA = dados.sala()
@@ -118,77 +120,6 @@ def lugares_na_fita(primeira: str) -> dict[str, tuple[float, float, float, float
     return lugares
 
 
-def por_camera(cena: bpy.types.Scene, camera: bpy.types.Object, escala: float) -> None:
-    superficie = SALA.superficie(camera[VISOR.propriedade_da_superficie])
-    cena.camera = camera
-    cena.render.resolution_x = max(1, round(superficie.largura_px * escala))
-    cena.render.resolution_y = max(1, round(superficie.altura_px * escala))
-    cena.render.resolution_percentage = 100
-    # O Blender só aceita proporção de pixel a partir de 1: o lado menor fica com 1.
-    anamorfose = superficie.anamorfose
-    cena.render.pixel_aspect_x, cena.render.pixel_aspect_y = (1.0, anamorfose) if anamorfose >= 1 else (1 / anamorfose, 1.0)
-
-
-def renderizar(cena: bpy.types.Scene, camera: bpy.types.Object, tamanho: tuple[float, float], pasta: str) -> np.ndarray:
-    """A imagem de uma câmera em `tamanho` pixels e com pixel quadrado: a superfície na proporção em que é vista, e não nos
-    pixels do projetor. Em linhas de baixo para cima como o Blender guarda, RGBA em float."""
-    cena.camera = camera
-    cena.render.resolution_x, cena.render.resolution_y = (max(1, round(t)) for t in tamanho)
-    cena.render.resolution_percentage = 100
-    cena.render.pixel_aspect_x = cena.render.pixel_aspect_y = 1.0
-    cena.render.filepath = os.path.join(pasta, f"{camera[VISOR.propriedade_da_superficie]}.png")
-    bpy.ops.render.render(write_still=True, scene=cena.name)
-    imagem = bpy.data.images.load(cena.render.filepath)
-    try:
-        largura, altura = imagem.size
-        pixels = np.empty(largura * altura * 4, np.float32)
-        imagem.pixels.foreach_get(pixels)
-    finally:
-        bpy.data.images.remove(imagem)
-    pixels = pixels.reshape(altura, largura, 4)
-    return pixels[:, ::-1] if camera["espelhar_no_visor"] else pixels
-
-
-def atualizar(cena: bpy.types.Scene) -> bpy.types.Image:
-    """Renderiza as cinco câmeras e monta a fita (`lugares_na_fita`). Devolve a cena como estava."""
-    sala = sala_do_visor(cena)
-    escala = cena.visor_da_sala.escala
-    largura = round(tamanho_da_fita()[0] * escala)
-    altura_da_fita = round(SALA.paredes[0].altura_m * pixels_por_metro() * escala)
-    cameras = cameras_da_sala(sala)
-    lugares = lugares_na_fita(cena.visor_da_sala.primeira_da_fita)
-    altura_do_piso = round(lugares[VISOR.superficie_do_piso][3] * escala)
-
-    render = cena.render
-    antes = (cena.camera, render.resolution_x, render.resolution_y, render.resolution_percentage,
-             render.pixel_aspect_x, render.pixel_aspect_y, render.filepath, render.image_settings.file_format)
-    quadro = np.zeros((altura_da_fita + altura_do_piso, largura, 4), np.float32)
-    quadro[..., 3] = 1.0
-    try:
-        render.image_settings.file_format = "PNG"
-        with tempfile.TemporaryDirectory(prefix="visor-da-sala-") as pasta, marcadores.soltos_da_camera(cena.timeline_markers):
-            for camera in cameras:
-                _, _, w, h = lugares[camera[VISOR.propriedade_da_superficie]]
-                imagem = renderizar(cena, camera, (w * escala, h * escala), pasta)
-                altura, largura_da_imagem = imagem.shape[:2]
-                x, y = (round(valor * escala) for valor in lugares[camera[VISOR.propriedade_da_superficie]][:2])
-                fim = min(largura, x + largura_da_imagem)
-                quadro[y:y + altura, x:fim] = imagem[:, :fim - x]
-    finally:
-        (cena.camera, render.resolution_x, render.resolution_y, render.resolution_percentage,
-         render.pixel_aspect_x, render.pixel_aspect_y, render.filepath, render.image_settings.file_format) = antes
-
-    imagem = bpy.data.images.get(VISOR.nome_da_imagem)
-    if imagem is None:
-        imagem = bpy.data.images.new(VISOR.nome_da_imagem, largura, quadro.shape[0], alpha=False)
-    elif tuple(imagem.size) != (largura, quadro.shape[0]):
-        # Mudar o tamanho da mesma imagem mantém os editores que a mostram.
-        imagem.scale(largura, quadro.shape[0])
-    imagem.pixels.foreach_set(quadro.ravel())
-    imagem.update()
-    return imagem
-
-
 def ponto_de_vista(sala: bpy.types.Object) -> bpy.types.Object:
     ponto = next((filho for filho in sala.children if filho.name.startswith(VISOR.ponto_de_vista)), None)
     if ponto is None:
@@ -222,38 +153,35 @@ def limites_do_olho(sala: bpy.types.Object) -> tuple[float, float, float, float]
             min(c.y for c in cantos) + margem, max(c.y for c in cantos) - margem)
 
 
-def olhar(cena: bpy.types.Scene) -> bpy.types.Object:
-    """A câmera do olho, criada na primeira vez como objeto do arquivo do artista, na coleção da cena, presa ao ponto de
-    vista da sala (que pode ser vinculado), e posta no lugar, no giro, na inclinação e no campo do painel. O lugar fica
-    dentro da sala (`limites_do_olho`)."""
-    sala = sala_do_visor(cena)
-    ponto = ponto_de_vista(sala)
-    camera = next((filho for filho in ponto.children if filho.name.startswith(VISOR.nome_do_olhar)), None)
-    if camera is None:
-        camera = bpy.data.objects.new(VISOR.nome_do_olhar, bpy.data.cameras.new(VISOR.nome_do_olhar))
-        camera.parent = ponto
-        cena.collection.objects.link(camera)
-        camera.data.sensor_fit = "VERTICAL"
-        camera.data.clip_start = 0.05
-        camera.data.clip_end = 500.0
-        camera.hide_render = False
-        cena.visor_da_sala["giro"] = giro_de_frente_para(sala, primeira_parede(sala))
+def olho_no_ponto_de_vista(cena: bpy.types.Scene) -> Matrix:
+    """O olho do público em relação ao ponto de vista da sala: o lugar do painel, levado para dentro da sala
+    (`limites_do_olho`), o giro e a inclinação. Olha para -Z, como uma câmera."""
     visor = cena.visor_da_sala
-    x0, x1, y0, y1 = limites_do_olho(sala)
-    # Direto na propriedade, sem passar pelo update, que chamaria olhar de novo.
+    x0, x1, y0, y1 = limites_do_olho(sala_do_visor(cena))
+    # Direto na propriedade, sem passar pelo update, que chamaria esta conta de novo.
     visor["posicao_x"] = min(max(visor.posicao_x, x0), x1)
     visor["posicao_y"] = min(max(visor.posicao_y, y0), y1)
-    camera.location = (visor.posicao_x, visor.posicao_y, 0.0)
-    camera.rotation_mode = "XYZ"
-    camera.rotation_euler = (math.radians(90.0 + visor.inclinacao), 0.0, math.radians(visor.giro))
-    camera.data.angle_y = math.radians(visor.campo)
-    return camera
+    giro = Euler((math.radians(90.0 + visor.inclinacao), 0.0, math.radians(visor.giro)), "XYZ")
+    return Matrix.LocRotScale((visor.posicao_x, visor.posicao_y, 0.0), giro, None)
+
+
+def olho(cena: bpy.types.Scene) -> Matrix:
+    """O olho do público no mundo."""
+    return ponto_de_vista(sala_do_visor(cena)).matrix_world @ olho_no_ponto_de_vista(cena)
+
+
+def _virar_para_a_primeira_parede(cena: bpy.types.Scene) -> None:
+    """Na primeira vez que o visor abre na cena, o olho olha para a primeira parede da sala."""
+    visor = cena.visor_da_sala
+    if "giro" not in visor:
+        sala = sala_do_visor(cena)
+        visor["giro"] = giro_de_frente_para(sala, primeira_parede(sala))
 
 
 def _ao_mudar_o_olhar(_grupo: "VisorDaSala", contexto: bpy.types.Context) -> None:
     if not salas(contexto.scene) and contexto.scene.visor_da_sala.sala is None:
         return
-    seguir_o_olho(contexto.scene, olhar(contexto.scene))
+    seguir_o_olho(contexto.scene)
 
 
 def _redesenhar_o_olho(_grupo: "VisorDaSala", _contexto: bpy.types.Context) -> None:
@@ -273,11 +201,9 @@ def _redesenhar_o_olho_e_a_fita(grupo: "VisorDaSala", contexto: bpy.types.Contex
     _redesenhar_a_fita(grupo, contexto)
 
 
-def _remontar_a_fita(grupo: "VisorDaSala", contexto: bpy.types.Context) -> None:
-    _redesenhar_a_fita(grupo, contexto)
-    if bpy.app.timers.is_registered(_atualizar_depois):
-        bpy.app.timers.unregister(_atualizar_depois)
-    bpy.app.timers.register(_atualizar_depois, first_interval=VISOR.atraso_s)
+def _pedir_desenho(_grupo: "VisorDaSala", _contexto: bpy.types.Context) -> None:
+    from . import ao_vivo
+    ao_vivo.pedir()
 
 
 # O Blender só guarda a lista de um EnumProperty dinâmico enquanto o Python a referencia.
@@ -309,70 +235,76 @@ def vistas_do_olho() -> list[tuple[bpy.types.Area, bpy.types.Region]]:
     return vistas
 
 
-def pos_no_olho(area: bpy.types.Area, regiao: bpy.types.Region, camera: bpy.types.Object, campo: float) -> None:
-    """A vista livre no lugar e no rumo da câmera do olho, ocupando a área inteira, com `campo` graus na vertical. Sem
-    vista pela câmera não há quadro nem faixa fora dele, e o formato é o da janela."""
+def pos_no_olho(area: bpy.types.Area, regiao: bpy.types.Region, olho_: Matrix, campo: float) -> None:
+    """A vista livre no lugar e no rumo do olho, ocupando a área inteira, com `campo` graus na vertical. Sem câmera não há
+    quadro nem faixa fora dele, e o formato é o da janela."""
     espaco = area.spaces.active
     r3d = espaco.region_3d
     largura, altura = max(regiao.width, 1), max(regiao.height, 1)
     meia_tangente = math.tan(math.radians(campo) / 2.0)
     espaco.lens = MEIO_SENSOR_DA_VISTA_MM / (meia_tangente * max(largura, altura) / altura)
-    espaco.clip_start, espaco.clip_end = camera.data.clip_start, camera.data.clip_end
+    espaco.clip_start, espaco.clip_end = VISOR.recorte_do_olho
     r3d.view_perspective = "PERSP"
     r3d.view_distance = 0.0
-    r3d.view_location = camera.matrix_world.translation
-    r3d.view_rotation = camera.matrix_world.to_quaternion()
+    r3d.view_location = olho_.translation
+    r3d.view_rotation = olho_.to_quaternion()
     area.tag_redraw()
 
 
-def seguir_o_olho(cena: bpy.types.Scene, camera: bpy.types.Object) -> None:
-    bpy.context.view_layer.update()
+def seguir_o_olho(cena: bpy.types.Scene) -> None:
+    olho_ = olho(cena)
     for area, regiao in vistas_do_olho():
-        pos_no_olho(area, regiao, camera, cena.visor_da_sala.campo)
+        pos_no_olho(area, regiao, olho_, cena.visor_da_sala.campo)
 
 
 _tamanhos: dict[int, tuple[int, int]] = {}
 
 
 def _acompanhar_as_janelas() -> float | None:
-    """Refaz a vista do olho quando a janela do visor muda de tamanho. Para sozinho quando não há janela do visor."""
-    vistas = vistas_do_olho()
-    if not vistas:
+    """Refaz a vista do olho e encaixa a fita de novo quando a janela do visor muda de tamanho. Para sozinho quando não há
+    janela do visor."""
+    if not any(janela.screen.get(VISOR.marca_da_janela) for janela in bpy.context.window_manager.windows):
         _tamanhos.clear()
         return None
+    vistas = vistas_do_olho()
+    for janela in bpy.context.window_manager.windows:
+        if not janela.screen.get(VISOR.marca_da_janela):
+            continue
+        for area in janela.screen.areas:
+            if area.type == "IMAGE_EDITOR" and _tamanhos.get(area.as_pointer()) != (area.width, area.height):
+                _tamanhos[area.as_pointer()] = (area.width, area.height)
+                _encaixar_imagem(janela, area)
     for area, regiao in vistas:
         tamanho = (regiao.width, regiao.height)
         if _tamanhos.get(area.as_pointer()) != tamanho:
             _tamanhos[area.as_pointer()] = tamanho
             cena = bpy.context.window_manager.windows[0].scene
             try:
-                pos_no_olho(area, regiao, olhar(cena), cena.visor_da_sala.campo)
+                pos_no_olho(area, regiao, olho(cena), cena.visor_da_sala.campo)
             except RuntimeError as erro:
                 print(f"Visor da sala: {erro}")
     return VISOR.intervalo_da_janela_s
 
 
 def _encaixar_imagem(janela: bpy.types.Window, area: bpy.types.Area) -> None:
-    """A fita inteira à vista. Roda depois de a janela nova ser desenhada, quando a área já tem tamanho."""
+    """A fita inteira à vista, ocupando `fracao_da_area_na_fita` da área. Roda depois de a janela ser desenhada, quando a
+    área já tem tamanho, e de novo quando ela muda de tamanho."""
     regiao = next(r for r in area.regions if r.type == "WINDOW")
+    imagem = area.spaces.active.image
+    if imagem is None or 0 in imagem.size:
+        return
+    # As letras ficam acima das paredes, fora da imagem: a altura delas sobra em cima e embaixo, para a fita ficar no meio.
+    letras = VISOR.letras_acima_do_topo_px + VISOR.tamanho_das_letras_px
+    zoom = min(regiao.width * VISOR.fracao_da_area_na_fita / imagem.size[0],
+               (regiao.height * VISOR.fracao_da_area_na_fita - 2 * letras) / imagem.size[1])
     with bpy.context.temp_override(window=janela, area=area, region=regiao):
         bpy.ops.image.view_all(fit_view=True)
-        bpy.ops.image.view_zoom(factor=VISOR.fracao_da_area_na_fita)
-    return None
-
-
-def mostrar(contexto: bpy.types.Context, imagem: bpy.types.Image) -> None:
-    for area in contexto.screen.areas:
-        if area.type == "IMAGE_EDITOR":
-            area.spaces.active.image = imagem
-            area.tag_redraw()
+        bpy.ops.image.view_zoom_ratio(ratio=zoom)
 
 
 class VisorDaSala(bpy.types.PropertyGroup):
-    escala: bpy.props.FloatProperty(name="Escala", description="Fração da resolução da sala em que o visor renderiza",
-                                    default=VISOR.escala, min=0.05, max=1.0)
-    acompanhar: bpy.props.BoolProperty(name="Acompanhar o quadro",
-                                       description="Atualiza o visor quando o quadro muda (fora da reprodução)")
+    escala: bpy.props.FloatProperty(name="Escala", description="Fração da resolução da sala em que o visor desenha",
+                                    default=VISOR.escala, min=0.05, max=1.0, update=_pedir_desenho)
     sala: bpy.props.PointerProperty(name="Sala do visor", type=bpy.types.Object,
                                     poll=lambda _grupo, objeto: _e_sala(objeto),
                                     description="Vazio: a única sala da cena")
@@ -405,134 +337,97 @@ class VisorDaSala(bpy.types.PropertyGroup):
     divisorias: bpy.props.BoolProperty(name="Divisórias", description="Na fita, o contorno de cada parede e do piso",
                                        default=True, update=_redesenhar_a_fita)
     primeira_da_fita: bpy.props.EnumProperty(name="Primeira parede", description="A parede que abre a fita, à esquerda",
-                                             items=_paredes_da_fita, default=0, update=_remontar_a_fita)
+                                             items=_paredes_da_fita, default=0,
+                                             update=_redesenhar_o_olho_e_a_fita)
 
 
-class SALA_OT_atualizar_visor(bpy.types.Operator):
-    bl_idname = "sala.atualizar_visor"
-    bl_label = "Atualizar visor"
-    bl_description = "Renderiza as cinco câmeras da sala e monta a fita com o piso"
-
-    def execute(self, contexto: bpy.types.Context) -> set[str]:
-        try:
-            imagem = atualizar(contexto.scene)
-        except RuntimeError as erro:
-            self.report({"ERROR"}, str(erro))
-            return {"CANCELLED"}
-        mostrar(contexto, imagem)
-        return {"FINISHED"}
+def _janela_nova(tipo: str) -> tuple[bpy.types.Window, bpy.types.Area]:
+    """Uma janela nova com uma área só, do `tipo` dado, marcada como janela do visor."""
+    bpy.ops.wm.window_new()
+    janela = bpy.context.window_manager.windows[-1]
+    janela.screen[VISOR.marca_da_janela] = True
+    area = max(janela.screen.areas, key=lambda a: a.width * a.height)
+    for outra in [a for a in janela.screen.areas if a != area]:
+        with bpy.context.temp_override(window=janela, screen=janela.screen, area=outra):
+            bpy.ops.screen.area_close()
+    area.type = tipo
+    if not bpy.app.timers.is_registered(_acompanhar_as_janelas):
+        bpy.app.timers.register(_acompanhar_as_janelas, first_interval=0.0)
+    return janela, area
 
 
 class SALA_OT_abrir_visor(bpy.types.Operator):
     bl_idname = "sala.abrir_visor"
-    bl_label = "Abrir visor"
-    bl_description = "Abre uma janela com a sala simulada em cima, vista do olho do público, e a fita com o piso embaixo"
+    bl_label = "Sala"
+    bl_description = "Abre uma janela com a sala simulada, vista do olho do público"
 
     def execute(self, contexto: bpy.types.Context) -> set[str]:
         cena = contexto.scene
+        from . import ao_vivo
         try:
-            imagem = atualizar(cena)
-            camera = olhar(cena)
+            cameras_da_sala(sala_do_visor(cena))
+            _virar_para_a_primeira_parede(cena)
+            olho_ = olho(cena)
         except RuntimeError as erro:
             self.report({"ERROR"}, str(erro))
             return {"CANCELLED"}
-
-        bpy.ops.wm.window_new()
-        janela = contexto.window_manager.windows[-1]
-        janela.screen[VISOR.marca_da_janela] = True
-        area = max(janela.screen.areas, key=lambda a: a.width * a.height)
-        area.type = "VIEW_3D"
-        antes = set(janela.screen.areas)
-        with contexto.temp_override(window=janela, screen=janela.screen, area=area):
-            bpy.ops.screen.area_split(direction="HORIZONTAL", factor=0.4)
-        # A área de antes fica em cima, e a nova, com a fração pedida, embaixo.
-        nova = next(a for a in janela.screen.areas if a not in antes)
-        nova.type = "IMAGE_EDITOR"
-        nova.spaces.active.image = imagem
-        bpy.app.timers.register(lambda: _encaixar_imagem(janela, nova), first_interval=0.0)
-
-        vista = area.spaces.active
-        # A cena some desta vista: o que se vê é a sala simulada, desenhada por marcas.py.
-        for propriedade in vista.bl_rna.properties:
-            if propriedade.identifier.startswith("show_object_viewport_"):
-                setattr(vista, propriedade.identifier, False)
-        vista.shading.type = "SOLID"
-        vista.shading.background_type = "VIEWPORT"
-        vista.shading.background_color = VISOR.cor_fora_da_sala
-        vista.overlay.show_overlays = False
-        vista.show_gizmo = False
+        ao_vivo.criar_a_fonte(contexto)
+        _janela, area = _janela_nova("VIEW_3D")
+        ao_vivo.preparar_a_vista(area)
         regiao = next(r for r in area.regions if r.type == "WINDOW")
-        pos_no_olho(area, regiao, camera, cena.visor_da_sala.campo)
-        if not bpy.app.timers.is_registered(_acompanhar_as_janelas):
-            bpy.app.timers.register(_acompanhar_as_janelas, first_interval=0.0)
+        pos_no_olho(area, regiao, olho_, cena.visor_da_sala.campo)
+        ao_vivo.seguir()
         return {"FINISHED"}
 
 
-class SALA_OT_olhar_pela_superficie(bpy.types.Operator):
-    bl_idname = "sala.olhar_pela_superficie"
-    bl_label = "Olhar pela superfície"
-    bl_description = "Faz da câmera desta superfície a câmera da cena, com a resolução dela, e olha por ela"
+class SALA_OT_abrir_fita(bpy.types.Operator):
+    bl_idname = "sala.abrir_fita"
+    bl_label = "Fita"
+    bl_description = "Abre uma janela com a fita: as quatro paredes lado a lado e o piso embaixo, como a sala aberta no chão"
+
+    def execute(self, contexto: bpy.types.Context) -> set[str]:
+        cena = contexto.scene
+        from . import ao_vivo
+        try:
+            cameras_da_sala(sala_do_visor(cena))
+        except RuntimeError as erro:
+            self.report({"ERROR"}, str(erro))
+            return {"CANCELLED"}
+        imagem = ao_vivo.tela_da_fita(cena)
+        ao_vivo.criar_a_fonte(contexto)
+        _janela, area = _janela_nova("IMAGE_EDITOR")
+        area.spaces.active.image = imagem
+        ao_vivo.seguir()
+        return {"FINISHED"}
+
+
+class SALA_OT_encarar(bpy.types.Operator):
+    bl_idname = "sala.encarar"
+    bl_label = "Encarar"
+    bl_description = "Vira o olho do público de frente para uma superfície"
 
     superficie: bpy.props.StringProperty()
 
     def execute(self, contexto: bpy.types.Context) -> set[str]:
+        visor = contexto.scene.visor_da_sala
         try:
-            sala = sala_do_visor(contexto.scene)
-        except RuntimeError as erro:
-            self.report({"ERROR"}, str(erro))
-            return {"CANCELLED"}
-        camera = next((c for c in cameras_da_sala(sala) if c[VISOR.propriedade_da_superficie] == self.superficie), None)
-        if camera is None:
-            self.report({"ERROR"}, f'Sem câmera para "{self.superficie}".')
-            return {"CANCELLED"}
-        por_camera(contexto.scene, camera, 1.0)
-        if contexto.space_data is not None and contexto.space_data.type == "VIEW_3D":
-            contexto.space_data.region_3d.view_perspective = "CAMERA"
-        return {"FINISHED"}
-
-
-class SALA_OT_olhar_do_ponto_de_vista(bpy.types.Operator):
-    bl_idname = "sala.olhar_do_ponto_de_vista"
-    bl_label = "Olhar do ponto de vista"
-    bl_description = "Põe a vista na câmera do olho do público, de frente para uma superfície"
-
-    superficie: bpy.props.StringProperty(default="")
-
-    def execute(self, contexto: bpy.types.Context) -> set[str]:
-        cena = contexto.scene
-        visor = cena.visor_da_sala
-        try:
-            sala = sala_do_visor(cena)
             if self.superficie == VISOR.superficie_do_piso:
                 visor.inclinacao = -VISOR.inclinacao_do_piso
-            elif self.superficie:
-                visor.giro = giro_de_frente_para(sala, self.superficie)
-                visor.inclinacao = 0.0
-            camera = olhar(cena)
+                return {"FINISHED"}
+            visor.giro = giro_de_frente_para(sala_do_visor(contexto.scene), self.superficie)
+            visor.inclinacao = 0.0
         except RuntimeError as erro:
             self.report({"ERROR"}, str(erro))
             return {"CANCELLED"}
-        cena.camera = camera
-        cena.render.pixel_aspect_x = cena.render.pixel_aspect_y = 1.0
-        # Na janela do visor, a vista do olho fica livre (sem o quadro da câmera); nas outras 3D Views, passa a ser pela câmera.
-        if contexto.screen is not None and contexto.screen.get(VISOR.marca_da_janela):
-            seguir_o_olho(cena, camera)
-        elif contexto.space_data is not None and contexto.space_data.type == "VIEW_3D":
-            contexto.space_data.region_3d.view_perspective = "CAMERA"
         return {"FINISHED"}
 
 
 def _olhando_pelo_olho(contexto: bpy.types.Context) -> bool:
-    """A 3D View é a vista do olho do público: a da janela do visor, ou uma vista pela câmera do olho."""
+    """A 3D View é a vista do olho do público, a da janela do visor."""
     espaco = contexto.space_data
-    if espaco is None or espaco.type != "VIEW_3D" or espaco.region_3d is None:
+    if espaco is None or espaco.type != "VIEW_3D":
         return False
-    if contexto.screen is not None and contexto.screen.get(VISOR.marca_da_janela):
-        return True
-    if espaco.region_3d.view_perspective != "CAMERA":
-        return False
-    camera = espaco.camera if espaco.use_local_camera else contexto.scene.camera
-    return camera is not None and camera.name.startswith(VISOR.nome_do_olhar)
+    return contexto.screen is not None and bool(contexto.screen.get(VISOR.marca_da_janela))
 
 
 def _girar_o_olho(cena: bpy.types.Scene, dx: float, dy: float) -> None:
@@ -548,7 +443,7 @@ def _girar_o_olho(cena: bpy.types.Scene, dx: float, dy: float) -> None:
 class SALA_OT_girar_o_olho(bpy.types.Operator):
     bl_idname = "sala.girar_o_olho"
     bl_label = "Girar o olho"
-    bl_description = "Gira o olho do público no lugar, arrastando na vista pela câmera do olho"
+    bl_description = "Gira o olho do público no lugar, arrastando na vista do olho"
     bl_options = {"BLOCKING", "GRAB_CURSOR"}
 
     @classmethod
@@ -583,8 +478,12 @@ class SALA_OT_girar_o_olho(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
 
-def _botao_no_cabecalho(menu: bpy.types.Header, _contexto: bpy.types.Context) -> None:
-    menu.layout.operator(SALA_OT_abrir_visor.bl_idname, text=VISOR.rotulo_no_cabecalho, icon="WINDOW")
+def _botao_no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
+    if contexto.screen is not None and contexto.screen.get(VISOR.marca_da_janela):
+        return
+    linha = menu.layout.row(align=True)
+    linha.operator(SALA_OT_abrir_visor.bl_idname, text=VISOR.rotulo_no_cabecalho, icon="WINDOW")
+    linha.operator(SALA_OT_abrir_fita.bl_idname, text=VISOR.rotulo_da_fita_no_cabecalho, icon="IMAGE_DATA")
 
 
 def _opcoes_da_fita(layout: bpy.types.UILayout, visor: VisorDaSala) -> None:
@@ -615,7 +514,7 @@ class SALA_OT_andar_o_olho(bpy.types.Operator):
 
     @classmethod
     def poll(cls, contexto: bpy.types.Context) -> bool:
-        return contexto.screen is not None and bool(contexto.screen.get(VISOR.marca_da_janela)) and _olhando_pelo_olho(contexto)
+        return _olhando_pelo_olho(contexto)
 
     def execute(self, contexto: bpy.types.Context) -> set[str]:
         try:
@@ -649,31 +548,24 @@ class SALA_PT_visor(bpy.types.Panel):
         visor = contexto.scene.visor_da_sala
         if len(salas(contexto.scene)) > 1:
             layout.prop(visor, "sala")
-        layout.prop(visor, "escala")
-        layout.prop(visor, "acompanhar")
-        _opcoes_da_fita(layout, visor)
         linha = layout.row(align=True)
-        linha.operator(SALA_OT_atualizar_visor.bl_idname, icon="RENDER_STILL")
         linha.operator(SALA_OT_abrir_visor.bl_idname, icon="WINDOW")
+        linha.operator(SALA_OT_abrir_fita.bl_idname, icon="IMAGE_DATA")
+        layout.prop(visor, "escala")
+        _opcoes_da_fita(layout, visor)
         try:
             cameras = cameras_da_sala(sala_do_visor(contexto.scene))
         except RuntimeError as erro:
             layout.label(text=str(erro), icon="ERROR")
             return
-        coluna = layout.column(align=True)
-        coluna.label(text="Olhar pela superfície")
-        for camera in cameras:
-            nome = camera[VISOR.propriedade_da_superficie]
-            coluna.operator(SALA_OT_olhar_pela_superficie.bl_idname, text=nome).superficie = nome
-
         caixa = layout.box()
-        caixa.operator(SALA_OT_olhar_do_ponto_de_vista.bl_idname, icon="HIDE_OFF").superficie = ""
+        caixa.label(text="Olho do público", icon="HIDE_OFF")
         linha = caixa.row(align=True)
         linha.label(text="Encarar")
         for camera in cameras:
             nome = camera[VISOR.propriedade_da_superficie]
             rotulo = "piso" if nome == VISOR.superficie_do_piso else nome.split()[-1]
-            linha.operator(SALA_OT_olhar_do_ponto_de_vista.bl_idname, text=rotulo).superficie = nome
+            linha.operator(SALA_OT_encarar.bl_idname, text=rotulo).superficie = nome
         linha = caixa.row(align=True)
         linha.prop(visor, "posicao_x")
         linha.prop(visor, "posicao_y")
@@ -695,39 +587,12 @@ class SALA_PT_visor_na_imagem(bpy.types.Panel):
     bl_category = "Sala"
 
     def draw(self, contexto: bpy.types.Context) -> None:
-        self.layout.prop(contexto.scene.visor_da_sala, "acompanhar")
         _opcoes_da_fita(self.layout, contexto.scene.visor_da_sala)
-        self.layout.operator(SALA_OT_atualizar_visor.bl_idname, icon="RENDER_STILL")
 
 
-def _atualizar_depois() -> None:
-    if bpy.context.screen is not None and bpy.context.screen.is_animation_playing:
-        return None
-    try:
-        imagem = atualizar(bpy.context.scene)
-    except RuntimeError as erro:
-        print(f"Visor da sala: {erro}")
-        return None
-    for janela in bpy.context.window_manager.windows:
-        for area in janela.screen.areas:
-            if area.type == "IMAGE_EDITOR" and area.spaces.active.image == imagem:
-                area.tag_redraw()
-    return None
-
-
-@bpy.app.handlers.persistent
-def ao_mudar_o_quadro(cena: bpy.types.Scene, _grafo: object = None) -> None:
-    if bpy.app.background or not cena.visor_da_sala.acompanhar:
-        return
-    if bpy.app.timers.is_registered(_atualizar_depois):
-        bpy.app.timers.unregister(_atualizar_depois)
-    bpy.app.timers.register(_atualizar_depois, first_interval=VISOR.atraso_s)
-
-
-CLASSES = (VisorDaSala, SALA_OT_atualizar_visor, SALA_OT_abrir_visor, SALA_OT_olhar_pela_superficie,
-           SALA_OT_olhar_do_ponto_de_vista, SALA_OT_girar_o_olho, SALA_OT_andar_o_olho, SALA_OT_olho_no_centro, SALA_PT_visor,
-           SALA_PT_visor_na_imagem)
-# Na vista pela câmera do olho, estes eventos giram o olho; fora dela, o poll falha e o Blender orbita como sempre.
+CLASSES = (VisorDaSala, SALA_OT_abrir_visor, SALA_OT_abrir_fita, SALA_OT_encarar, SALA_OT_girar_o_olho, SALA_OT_andar_o_olho,
+           SALA_OT_olho_no_centro, SALA_PT_visor, SALA_PT_visor_na_imagem)
+# Na vista do olho, estes eventos giram o olho; fora dela, o poll falha e o Blender orbita como sempre.
 EVENTOS_DO_OLHO = (("MIDDLEMOUSE", "PRESS"), ("TRACKPADPAN", "ANY"), ("WHEELUPMOUSE", "PRESS"), ("WHEELDOWNMOUSE", "PRESS"),
                    ("TRACKPADZOOM", "ANY"))
 # Na janela do visor, estas teclas andam com o olho (frente, lado); fora dela, o poll falha e a tecla faz o de sempre.
@@ -740,7 +605,6 @@ def register() -> None:
     for classe in CLASSES:
         bpy.utils.register_class(classe)
     bpy.types.Scene.visor_da_sala = bpy.props.PointerProperty(type=VisorDaSala)
-    bpy.app.handlers.frame_change_post.append(ao_mudar_o_quadro)
     bpy.types.VIEW3D_HT_header.append(_botao_no_cabecalho)
     configuracao = bpy.context.window_manager.keyconfigs.addon
     if configuracao is None:
@@ -761,9 +625,6 @@ def unregister() -> None:
         mapa.keymap_items.remove(atalho)
     _atalhos.clear()
     bpy.types.VIEW3D_HT_header.remove(_botao_no_cabecalho)
-    bpy.app.handlers.frame_change_post.remove(ao_mudar_o_quadro)
-    if bpy.app.timers.is_registered(_atualizar_depois):
-        bpy.app.timers.unregister(_atualizar_depois)
     del bpy.types.Scene.visor_da_sala
     for classe in reversed(CLASSES):
         bpy.utils.unregister_class(classe)

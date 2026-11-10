@@ -21,6 +21,7 @@ class Visor:
     ponto_de_vista: str
     nome_do_olhar: str
     nome_da_imagem: str
+    nome_do_render: str
     escala: float
     campo_padrao: float
     campo_minimo: float
@@ -28,6 +29,9 @@ class Visor:
     inclinacao_maxima: float
     inclinacao_do_piso: float
     atraso_s: float
+    passadas_do_visor: int
+    shading_de_partida: str
+    recorte_do_olho: tuple[float, float]
     graus_por_pixel: float
     graus_por_passo_da_roda: float
     marca_da_janela: str
@@ -50,6 +54,8 @@ class Visor:
     margem_das_paredes_m: float
     cor_fora_da_sala: tuple[float, float, float]
     rotulo_no_cabecalho: str
+    rotulo_da_fita_no_cabecalho: str
+    nome_da_fonte: str
 
 
 @dataclass(frozen=True)
@@ -107,7 +113,6 @@ class Porta:
     deslocamento_do_centro_m: float
     altura_da_barra_m: float
     comprimento_da_barra_m: float
-    inicio_da_barra_m: float
     largura_do_encosto_m: float
 
 
@@ -129,7 +134,7 @@ class Sala:
         parede = self.superficie(self.porta.parede)
         meio = parede.largura_m / 2 + self.porta.deslocamento_do_centro_m
         esquerda = meio - self.porta.largura_m / 2
-        barra = esquerda + self.porta.inicio_da_barra_m
+        barra = meio - self.porta.comprimento_da_barra_m / 2
         return (esquerda / parede.largura_m, (esquerda + self.porta.largura_m) / parede.largura_m,
                 (self.porta.altura_m - self.altura_da_base_m) / parede.altura_m,
                 (self.porta.altura_da_barra_m - self.altura_da_base_m) / parede.altura_m,
@@ -167,22 +172,32 @@ def ao_soltar(arquivo: Path = ARQUIVO) -> AoSoltar:
     return AoSoltar(str(a["propriedade"]), str(a["propriedade_do_lugar"]))
 
 
+def _recorte(valores: list) -> tuple[float, float]:
+    perto, longe = (float(v) for v in valores)
+    if not 0 < perto < longe:
+        raise ValueError(f"visor.recorte_do_olho_m precisa de (perto, longe), com 0 < perto < longe; veio {valores}")
+    return perto, longe
+
+
 def visor(arquivo: Path = ARQUIVO) -> Visor:
     v = _tabela(arquivo)["visor"]
     campo = [float(c) for c in v["campo_graus"]]
     if len(campo) != 3 or not campo[1] <= campo[0] <= campo[2]:
         raise ValueError(f"visor.campo_graus precisa de (padrão, mínimo, máximo), com o padrão entre os dois; veio {campo}")
     return Visor(str(v["propriedade_da_sala"]), str(v["propriedade_da_superficie"]), str(v["superficie_do_piso"]),
-                 str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), float(v["escala"]),
+                 str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), str(v["nome_do_render"]),
+                 float(v["escala"]),
                  campo[0], campo[1], campo[2], float(v["inclinacao_maxima_graus"]), float(v["inclinacao_do_piso_graus"]),
-                 float(v["atraso_s"]), float(v["graus_por_pixel"]),
+                 float(v["atraso_s"]), int(v["passadas_do_visor"]), str(v["shading_de_partida"]), _recorte(v["recorte_do_olho_m"]), float(v["graus_por_pixel"]),
                  float(v["graus_por_passo_da_roda"]), str(v["marca_da_janela"]), float(v["intervalo_da_janela_s"]),
                  str(v["prefixo_da_superficie"]), _rgba(v["cor_das_arestas"]), float(v["espessura_das_arestas_px"]),
                  _rgba(v["cor_das_letras"]), int(v["tamanho_das_letras_px"]), float(v["letras_acima_do_topo_px"]),
                  _rgba(v["cor_do_teto"]), _rgba(v["cor_das_divisorias"]), float(v["espessura_das_divisorias_px"]),
-                 str(v["primeira_parede_da_fita"]), float(v["fracao_da_area_na_fita"]), _rgba(v["cor_da_porta"]),
+                 str(v["primeira_parede_da_fita"]), float(v["fracao_da_area_na_fita"]),
+ _rgba(v["cor_da_porta"]),
                  float(v["espessura_da_porta_px"]), float(v["passo_do_olho_m"]), bool(v["inverter_arrasto"]),
-                 float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]), str(v["rotulo_no_cabecalho"]))
+                 float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]), str(v["rotulo_no_cabecalho"]),
+                 str(v["rotulo_da_fita_no_cabecalho"]), str(v["nome_da_fonte"]))
 
 
 def _controle(t: dict) -> Controle:
@@ -238,7 +253,7 @@ def sala(arquivo: Path = ARQUIVO_DA_SALA) -> Sala:
     piso = Superficie(nome, x_do_piso, altura_das_paredes, largura_px, altura_px, largura, altura)
     d = t["porta"]
     porta = Porta(str(d["parede"]), float(d["largura_m"]), float(d["altura_m"]), float(d["deslocamento_do_centro_m"]),
-                  float(d["altura_da_barra_m"]), float(d["comprimento_da_barra_m"]), float(d["inicio_da_barra_m"]),
+                  float(d["altura_da_barra_m"]), float(d["comprimento_da_barra_m"]),
                   float(d["largura_do_encosto_m"]))
     resultado = Sala((max(x, largura_px), altura_das_paredes + altura_px), densidade, tuple(paredes), piso, topo,
                      float(t["altura_da_base_m"]), float(t["altura_do_olho_m"]), porta)

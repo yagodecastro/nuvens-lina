@@ -1,5 +1,5 @@
 """A sala simulada na vista do olho do visor (a 3D View da janela do visor, onde a cena fica escondida): cada superfície
-com o pedaço dela na fita, e por cima as arestas da sala, a letra de cada parede, o teto e a porta. Na fita (o Image
+com o desenho dela ao vivo (ao_vivo.py), e por cima as arestas da sala, a letra de cada parede, o teto e a porta. Na fita (o Image
 Editor com a imagem do visor), o contorno e a letra de cada parede, o contorno do piso e a porta. Não criam objeto nem
 mudam a cena ou a imagem: são só desenho; as marcas se ligam e desligam no painel (Arestas, Letras, Teto, Divisórias,
 Porta)."""
@@ -12,15 +12,16 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
-from . import visor
+from . import ao_vivo, visor
 from .visor import VISOR
 
 _desenhos: list[tuple[type, object]] = []
 
 
 def _na_vista_do_olho() -> bool:
+    """A sala simulada da janela do visor, fora do desenho das texturas (que passa pela mesma vista)."""
     tela = bpy.context.screen
-    return tela is not None and bool(tela.get(VISOR.marca_da_janela))
+    return tela is not None and bool(tela.get(VISOR.marca_da_janela)) and not ao_vivo.desenhando_fora_da_tela()
 
 
 def superficies(sala: bpy.types.Object) -> dict[str, list[Vector]]:
@@ -56,31 +57,21 @@ def _bordas(cantos: list[Vector]) -> list[Vector]:
     return pares
 
 
-def _projecao(sala: bpy.types.Object, cantos: dict[str, list[Vector]], primeira: str) -> tuple[list[Vector], list[tuple[float, float]]]:
-    """Os triângulos das superfícies e, em cada canto, onde ele cai na fita: a superfície recebe o pedaço dela, com a
-    direita e o cima da imagem nos da câmera dela."""
-    retangulos = retangulos_da_fita(primeira)
+def _projecao(sala: bpy.types.Object, cantos: dict[str, list[Vector]]) -> dict[str, tuple[list[Vector], list[tuple[float, float]]]]:
+    """Os triângulos de cada superfície e, em cada canto, onde ele cai na imagem da câmera dela: a direita e o cima da
+    imagem nos da câmera."""
     cameras = {c[VISOR.propriedade_da_superficie]: c for c in visor.cameras_da_sala(sala)}
-    posicoes: list[Vector] = []
-    uvs: list[tuple[float, float]] = []
+    projecao: dict[str, tuple[list[Vector], list[tuple[float, float]]]] = {}
     for nome, pontos in cantos.items():
-        camera = cameras[nome]
-        giro = camera.matrix_world.to_3x3()
+        giro = cameras[nome].matrix_world.to_3x3()
         direita, cima = giro.col[0].normalized(), giro.col[1].normalized()
         us, vs = [p.dot(direita) for p in pontos], [p.dot(cima) for p in pontos]
-        x0, y0, x1, y1 = retangulos[nome]
         em_volta = _em_volta(pontos)
-        no_retangulo = []
-        for p in em_volta:
-            u = (p.dot(direita) - min(us)) / (max(us) - min(us))
-            v = (p.dot(cima) - min(vs)) / (max(vs) - min(vs))
-            # A fita guarda a imagem espelhada das câmeras com `espelhar_no_visor`; na superfície, ela volta ao normal.
-            u = 1.0 - u if camera["espelhar_no_visor"] else u
-            no_retangulo.append((x0 + u * (x1 - x0), y0 + v * (y1 - y0)))
-        for i in (0, 1, 2, 0, 2, 3):
-            posicoes.append(em_volta[i])
-            uvs.append(no_retangulo[i])
-    return posicoes, uvs
+        na_imagem = [((p.dot(direita) - min(us)) / (max(us) - min(us)), (p.dot(cima) - min(vs)) / (max(vs) - min(vs)))
+                     for p in em_volta]
+        indices = (0, 1, 2, 0, 2, 3)
+        projecao[nome] = ([em_volta[i] for i in indices], [na_imagem[i] for i in indices])
+    return projecao
 
 
 def _porta_em_fracao() -> list[tuple[float, float]]:
@@ -117,16 +108,16 @@ def _desenhar_linhas(pontos: list[tuple[float, float, float]], cor: tuple[float,
     lote.draw(sombreador)
 
 
-def _desenhar_a_projecao(sala: bpy.types.Object, cantos: dict[str, list[Vector]], primeira: str) -> None:
-    imagem = bpy.data.images.get(VISOR.nome_da_imagem)
-    if imagem is None:
-        return
-    posicoes, uvs = _projecao(sala, cantos, primeira)
-    # A textura da imagem sRGB chega linear; a vista mostra o que recebe, então o sombreador volta para sRGB.
-    sombreador = gpu.shader.from_builtin("IMAGE_SCENE_LINEAR_TO_REC709_SRGB")
-    lote = batch_for_shader(sombreador, "TRIS", {"pos": [tuple(p) for p in posicoes], "texCoord": uvs})
-    sombreador.uniform_sampler("image", gpu.texture.from_image(imagem))
-    lote.draw(sombreador)
+def _desenhar_a_projecao(sala: bpy.types.Object, cantos: dict[str, list[Vector]]) -> None:
+    # As texturas já saem com a gestão de cor da vista; o sombreador só as copia.
+    sombreador = gpu.shader.from_builtin("IMAGE")
+    for nome, (posicoes, uvs) in _projecao(sala, cantos).items():
+        textura = ao_vivo.textura(nome)
+        if textura is None:
+            continue
+        lote = batch_for_shader(sombreador, "TRIS", {"pos": [tuple(p) for p in posicoes], "texCoord": uvs})
+        sombreador.uniform_sampler("image", textura)
+        lote.draw(sombreador)
 
 
 def _desenhar_na_cena() -> None:
@@ -137,14 +128,15 @@ def _desenhar_na_cena() -> None:
     try:
         sala = visor.sala_do_visor(cena)
         cantos = superficies(sala)
-        _desenhar_a_projecao(sala, cantos, opcoes.primeira_da_fita)
     except RuntimeError:
         return
-    # De dentro da sala nada esconde nada: as marcas vão por cima das superfícies, sem teste de profundidade.
+    # A cena aparece na vista (é dela que saem as texturas): as superfícies e o teto a cobrem, sem teste de profundidade,
+    # porque o olho está dentro da sala. As marcas vão por cima.
     estado_da_profundidade = gpu.state.depth_test_get()
     gpu.state.depth_test_set("NONE")
+    _desenhar_a_projecao(sala, cantos)
     gpu.state.blend_set("ALPHA")
-    if opcoes.teto and VISOR.superficie_do_piso in cantos:
+    if VISOR.superficie_do_piso in cantos:
         paredes = [p for nome, ps in cantos.items() if nome != VISOR.superficie_do_piso for p in ps]
         piso = cantos[VISOR.superficie_do_piso]
         subir = max(_altura(p, sala) for p in paredes) - max(_altura(p, sala) for p in piso)
@@ -152,7 +144,7 @@ def _desenhar_na_cena() -> None:
         teto = [p + acima for p in _bordas(piso)[::2]]
         sombreador = gpu.shader.from_builtin("UNIFORM_COLOR")
         lote = batch_for_shader(sombreador, "TRIS", {"pos": [tuple(p) for p in teto]}, indices=[(0, 1, 2), (0, 2, 3)])
-        sombreador.uniform_float("color", VISOR.cor_do_teto)
+        sombreador.uniform_float("color", VISOR.cor_do_teto if opcoes.teto else (*VISOR.cor_fora_da_sala, 1.0))
         lote.draw(sombreador)
     if opcoes.arestas:
         linhas = [tuple(p) for ps in cantos.values() for p in _bordas(ps)]
@@ -193,7 +185,7 @@ def _desenhar_letras() -> None:
 
 def retangulos_da_fita(primeira: str) -> dict[str, tuple[float, float, float, float]]:
     """Onde cada superfície fica na fita, em fração da imagem (x0, y0, x1, y1, com y de baixo para cima), pela mesma conta
-    de `visor.atualizar` (`visor.lugares_na_fita`)."""
+    da fita ao vivo e de Renderizar a fita (`visor.lugares_na_fita`)."""
     lugares = visor.lugares_na_fita(primeira)
     largura, altura = visor.tamanho_da_fita()
     return {nome: (x / largura, y / altura, min(1.0, (x + w) / largura), (y + h) / altura)
@@ -203,7 +195,7 @@ def retangulos_da_fita(primeira: str) -> dict[str, tuple[float, float, float, fl
 def _desenhar_na_fita() -> None:
     espaco = bpy.context.space_data
     opcoes = bpy.context.scene.visor_da_sala
-    if espaco is None or espaco.image is None or espaco.image.name != VISOR.nome_da_imagem:
+    if espaco is None or espaco.image is None or espaco.image.name not in {VISOR.nome_da_imagem, VISOR.nome_do_render}:
         return
     if not (opcoes.divisorias or opcoes.letras or opcoes.porta):
         return
