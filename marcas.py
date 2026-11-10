@@ -1,27 +1,20 @@
-"""A sala simulada na vista do olho do visor (a 3D View da janela do visor, onde a cena fica escondida): cada superfície
-com o desenho dela ao vivo (ao_vivo.py), e por cima as arestas da sala, a letra de cada parede, o teto e a porta. Na fita (o Image
-Editor com a imagem do visor), o contorno e a letra de cada parede, o contorno do piso e a porta. Não criam objeto nem
-mudam a cena ou a imagem: são só desenho; as marcas se ligam e desligam no painel (Arestas, Letras, Teto, Divisórias,
+"""A sala simulada, vista do olho (o Image Editor da Sala, que o desenho cobre inteiro, no formato da área): cada superfície
+com o desenho dela ao vivo (ao_vivo.py), e por cima as arestas da sala, a letra de cada parede, o teto e a porta. Na fita
+(o Image Editor com a imagem do visor), o contorno e a letra de cada parede, o contorno do piso e a porta. Não criam objeto
+nem mudam a cena ou a imagem: são só desenho; as marcas se ligam e desligam no painel (Arestas, Letras, Teto, Divisórias,
 Porta)."""
 import math
 
 import blf
 import bpy
 import gpu
-from bpy_extras.view3d_utils import location_3d_to_region_2d
 from gpu_extras.batch import batch_for_shader
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 from . import ao_vivo, visor
 from .visor import VISOR
 
 _desenhos: list[tuple[type, object]] = []
-
-
-def _na_vista_do_olho() -> bool:
-    """A sala simulada da janela do visor, fora do desenho das texturas (que passa pela mesma vista)."""
-    tela = bpy.context.screen
-    return tela is not None and bool(tela.get(VISOR.marca_da_janela)) and not ao_vivo.desenhando_fora_da_tela()
 
 
 def superficies(sala: bpy.types.Object) -> dict[str, list[Vector]]:
@@ -120,20 +113,10 @@ def _desenhar_a_projecao(sala: bpy.types.Object, cantos: dict[str, list[Vector]]
         lote.draw(sombreador)
 
 
-def _desenhar_na_cena() -> None:
-    if not _na_vista_do_olho():
-        return
-    cena = bpy.context.scene
-    opcoes = cena.visor_da_sala
-    try:
-        sala = visor.sala_do_visor(cena)
-        cantos = superficies(sala)
-    except RuntimeError:
-        return
-    # A cena aparece na vista (é dela que saem as texturas): as superfícies e o teto a cobrem, sem teste de profundidade,
-    # porque o olho está dentro da sala. As marcas vão por cima.
-    estado_da_profundidade = gpu.state.depth_test_get()
-    gpu.state.depth_test_set("NONE")
+def _desenhar_a_sala(sala: bpy.types.Object, cantos: dict[str, list[Vector]]) -> None:
+    """As superfícies, o teto, as arestas e a porta, com a vista e a projeção do olho já carregadas. Sem teste de
+    profundidade: de dentro da sala, nenhuma superfície fica atrás de outra."""
+    opcoes = bpy.context.scene.visor_da_sala
     _desenhar_a_projecao(sala, cantos)
     gpu.state.blend_set("ALPHA")
     if VISOR.superficie_do_piso in cantos:
@@ -152,35 +135,60 @@ def _desenhar_na_cena() -> None:
     if opcoes.porta:
         _desenhar_linhas([tuple(p) for p in _porta_na_cena(sala, cantos)], VISOR.cor_da_porta, VISOR.espessura_da_porta_px)
     gpu.state.blend_set("NONE")
-    gpu.state.depth_test_set(estado_da_profundidade)
 
 
-def _desenhar_letras() -> None:
-    if not _na_vista_do_olho() or not bpy.context.scene.visor_da_sala.letras:
-        return
-    try:
-        sala = visor.sala_do_visor(bpy.context.scene)
-    except RuntimeError:
-        return
-    regiao, r3d = bpy.context.region, bpy.context.region_data
-    olho = r3d.view_matrix.inverted().translation
+def _desenhar_letras(sala: bpy.types.Object, cantos: dict[str, list[Vector]], olho_na_tela: Matrix) -> None:
+    """A letra de cada parede acima do meio do topo dela, se ele está à frente do olho."""
+    regiao = bpy.context.region
     blf.size(0, VISOR.tamanho_das_letras_px)
     blf.color(0, *VISOR.cor_das_letras)
-    for nome, cantos in superficies(sala).items():
+    for nome, pontos in cantos.items():
         if nome == VISOR.superficie_do_piso:
             continue
-        alturas = sorted(cantos, key=lambda p: _altura(p, sala))
-        topo = (alturas[-1] + alturas[-2]) / 2
-        para_o_topo = topo - olho
-        if para_o_topo.dot(r3d.view_rotation @ Vector((0.0, 0.0, -1.0))) <= 0:
+        alturas = sorted(pontos, key=lambda p: _altura(p, sala))
+        topo = olho_na_tela @ ((alturas[-1] + alturas[-2]) / 2).to_4d()
+        if topo.w <= 0:
             continue
-        ponto = location_3d_to_region_2d(regiao, r3d, topo)
-        if ponto is None:
-            continue
+        x = (topo.x / topo.w + 1.0) / 2.0 * regiao.width
+        y = (topo.y / topo.w + 1.0) / 2.0 * regiao.height
         letra = nome.split()[-1]
-        largura = blf.dimensions(0, letra)[0]
-        blf.position(0, ponto.x - largura / 2, ponto.y + VISOR.letras_acima_do_topo_px, 0)
+        blf.position(0, x - blf.dimensions(0, letra)[0] / 2, y + VISOR.letras_acima_do_topo_px, 0)
         blf.draw(0, letra)
+
+
+def _desenhar_o_olho() -> None:
+    """No Image Editor da Sala: o fundo cobre a área inteira, e a sala simulada vai por cima, vista do olho."""
+    contexto = bpy.context
+    if not visor.mostra(contexto.space_data, {VISOR.nome_do_olho}):
+        return
+    regiao = contexto.region
+    sombreador = gpu.shader.from_builtin("UNIFORM_COLOR")
+    fundo = batch_for_shader(sombreador, "TRIS", {"pos": [(0.0, 0.0), (regiao.width, 0.0), (regiao.width, regiao.height),
+                                                          (0.0, regiao.height)]}, indices=[(0, 1, 2), (0, 2, 3)])
+    sombreador.uniform_float("color", (*VISOR.cor_fora_da_sala, 1.0))
+    fundo.draw(sombreador)
+    cena = contexto.scene
+    try:
+        sala = visor.sala_do_visor(cena)
+        cantos = superficies(sala)
+        olho = visor.olho(cena)
+    except RuntimeError as erro:
+        blf.size(0, VISOR.tamanho_das_letras_px)
+        blf.color(0, *VISOR.cor_das_letras)
+        blf.position(0, VISOR.letras_acima_do_topo_px, regiao.height / 2, 0)
+        blf.draw(0, str(erro))
+        return
+    projecao = visor.projecao_do_olho(cena.visor_da_sala.campo, regiao.width, regiao.height)
+    vista = olho.inverted()
+    estado_da_profundidade = gpu.state.depth_test_get()
+    gpu.state.depth_test_set("NONE")
+    with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+        gpu.matrix.load_matrix(vista)
+        gpu.matrix.load_projection_matrix(projecao)
+        _desenhar_a_sala(sala, cantos)
+    gpu.state.depth_test_set(estado_da_profundidade)
+    if cena.visor_da_sala.letras:
+        _desenhar_letras(sala, cantos, projecao @ vista)
 
 
 def retangulos_da_fita(primeira: str) -> dict[str, tuple[float, float, float, float]]:
@@ -193,9 +201,8 @@ def retangulos_da_fita(primeira: str) -> dict[str, tuple[float, float, float, fl
 
 
 def _desenhar_na_fita() -> None:
-    espaco = bpy.context.space_data
     opcoes = bpy.context.scene.visor_da_sala
-    if espaco is None or espaco.image is None or espaco.image.name not in {VISOR.nome_da_imagem, VISOR.nome_do_render}:
+    if not visor.mostra(bpy.context.space_data, {VISOR.nome_da_imagem, VISOR.nome_do_render}):
         return
     if not (opcoes.divisorias or opcoes.letras or opcoes.porta):
         return
@@ -234,8 +241,8 @@ def _desenhar_na_fita() -> None:
 
 
 def register() -> None:
-    _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_na_cena, (), "WINDOW", "POST_VIEW")))
-    _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_letras, (), "WINDOW", "POST_PIXEL")))
+    _desenhos.append((bpy.types.SpaceImageEditor,
+                      bpy.types.SpaceImageEditor.draw_handler_add(_desenhar_o_olho, (), "WINDOW", "POST_PIXEL")))
     _desenhos.append((bpy.types.SpaceImageEditor,
                       bpy.types.SpaceImageEditor.draw_handler_add(_desenhar_na_fita, (), "WINDOW", "POST_PIXEL")))
 
