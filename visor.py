@@ -24,7 +24,7 @@ import tempfile
 import bpy
 import numpy as np
 
-from . import dados
+from . import dados, marcadores
 
 VISOR = dados.visor()
 SALA = dados.sala()
@@ -166,7 +166,7 @@ def atualizar(cena: bpy.types.Scene) -> bpy.types.Image:
     quadro[..., 3] = 1.0
     try:
         render.image_settings.file_format = "PNG"
-        with tempfile.TemporaryDirectory(prefix="visor-da-sala-") as pasta:
+        with tempfile.TemporaryDirectory(prefix="visor-da-sala-") as pasta, marcadores.soltos_da_camera(cena.timeline_markers):
             for camera in cameras:
                 _, _, w, h = lugares[camera[VISOR.propriedade_da_superficie]]
                 imagem = renderizar(cena, camera, (w * escala, h * escala), pasta)
