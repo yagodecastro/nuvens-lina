@@ -6,8 +6,9 @@ shading (cor, luz) vêm da 3D View do artista, a maior fora das janelas do visor
 (marcas.py) mostram essas texturas. Mexer na cena, mudar o quadro ou o shading refaz as texturas depois de `atraso_s`
 parado; durante a reprodução, só quando ela para.
 
-O desenho usa a própria sala simulada, que fica sem as sobreposições (grade, câmeras, luzes) e no shading do visor: a cena
-aparece nela, mas as superfícies desenhadas por cima a cobrem toda, porque o olho está dentro da sala. O Rendered só aparece entre os shadings do visor quando o motor da
+O desenho usa a própria sala simulada, que fica sem as sobreposições (grade, câmeras, luzes) e no shading do visor. A cena
+só aparece nela no quadro em que as texturas são desenhadas, e as superfícies desenhadas por cima a cobrem toda, porque o
+olho está dentro da sala; no resto do tempo ela fica escondida, e girar o olho não desenha a cena. O Rendered só aparece entre os shadings do visor quando o motor da
 cena desenha fora da tela (Eevee, Workbench); com o Cycles, sairia preto. Para ver a fita com o render da cena, o painel
 tem Renderizar a fita (visor.atualizar).
 """
@@ -56,13 +57,23 @@ def _no_cabecalho_da_fita(menu: bpy.types.Header, contexto: bpy.types.Context) -
     menu.layout.prop(contexto.scene.visor_da_sala, "shading", expand=True, icon_only=True)
 
 
-def preparar_a_vista(area: bpy.types.Area) -> None:
-    """A sala simulada mostra a cena (para as texturas) sem sobreposições, sem gizmos e sem cabeçalho: os botões de shading
-    do cabeçalho dela ficariam fora do shading do visor, que mora no cabeçalho da fita."""
+def mostrar_a_cena(area: bpy.types.Area, mostrar: bool) -> None:
     espaco = area.spaces.active
     for propriedade in espaco.bl_rna.properties:
-        if propriedade.identifier.startswith("show_object_viewport_") and not getattr(espaco, propriedade.identifier):
-            setattr(espaco, propriedade.identifier, True)
+        if propriedade.identifier.startswith("show_object_viewport_") and getattr(espaco, propriedade.identifier) != mostrar:
+            setattr(espaco, propriedade.identifier, mostrar)
+
+
+def _esconder_a_cena() -> None:
+    for area in vistas():
+        mostrar_a_cena(area, False)
+    return None
+
+
+def preparar_a_vista(area: bpy.types.Area) -> None:
+    """A sala simulada sem sobreposições, sem gizmos e sem cabeçalho: os botões de shading do cabeçalho dela ficariam fora
+    do shading do visor, que mora no cabeçalho da fita."""
+    espaco = area.spaces.active
     espaco.overlay.show_overlays = False
     espaco.show_gizmo = False
     espaco.show_region_header = False
@@ -138,6 +149,7 @@ def _refazer() -> None:
         return None
     for area in vistas():
         preparar_a_vista(area)
+        mostrar_a_cena(area, True)
         _copiar_shading(origem, area.spaces.active, shading_do_visor(cena))
     _estado["assinatura"] = _assinatura(origem, shading_do_visor(cena))
     tela_da_fita(cena)
@@ -208,6 +220,8 @@ def _desenhar_as_superficies() -> None:
                              camera.calc_matrix_camera(grafo, x=largura, y=altura), do_color_management=True)
         finally:
             _estado["desenhando"] = False
+    if not bpy.app.timers.is_registered(_esconder_a_cena):
+        bpy.app.timers.register(_esconder_a_cena, first_interval=0.0)
     _redesenhar({"VIEW_3D", "IMAGE_EDITOR"})
 
 
@@ -239,9 +253,22 @@ def _desenhar_na_fita() -> None:
         lote.draw(sombreador)
 
 
+def _muda_as_superficies(grafo: bpy.types.Depsgraph) -> bool:
+    """Se a atualização mexe no que as câmeras da sala veem. Ficam de fora a cena sem nada marcado, que é o que mostrar e
+    esconder a cena na sala simulada produz, e a câmera do olho, que só muda a sala simulada."""
+    for atualizacao in grafo.updates:
+        marcada = atualizacao.is_updated_geometry or atualizacao.is_updated_transform or atualizacao.is_updated_shading
+        if isinstance(atualizacao.id, bpy.types.Scene) and not marcada:
+            continue
+        if atualizacao.id.name.startswith(VISOR.nome_do_olhar):
+            continue
+        return True
+    return False
+
+
 @bpy.app.handlers.persistent
-def _ao_mudar(_cena: bpy.types.Scene, _grafo: object = None) -> None:
-    if not vistas():
+def _ao_mudar(_cena: bpy.types.Scene, grafo: bpy.types.Depsgraph | None = None) -> None:
+    if not vistas() or (grafo is not None and not _muda_as_superficies(grafo)):
         return
     tela = bpy.context.screen
     if tela is not None and tela.is_animation_playing:
@@ -250,8 +277,10 @@ def _ao_mudar(_cena: bpy.types.Scene, _grafo: object = None) -> None:
 
 
 @bpy.app.handlers.persistent
-def _ao_parar(_cena: bpy.types.Scene, _grafo: object = None) -> None:
-    if vistas():
+def _ao_mudar_o_quadro(_cena: bpy.types.Scene, _grafo: object = None) -> None:
+    """Ao mudar o quadro, fora da reprodução, e ao parar a reprodução."""
+    tela = bpy.context.screen
+    if vistas() and not (tela is not None and tela.is_animation_playing):
         pedir()
 
 
@@ -266,8 +295,8 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
         seguir()
 
 
-HANDLERS = ((bpy.app.handlers.depsgraph_update_post, _ao_mudar), (bpy.app.handlers.frame_change_post, _ao_mudar),
-            (bpy.app.handlers.animation_playback_post, _ao_parar), (bpy.app.handlers.load_post, _ao_abrir))
+HANDLERS = ((bpy.app.handlers.depsgraph_update_post, _ao_mudar), (bpy.app.handlers.frame_change_post, _ao_mudar_o_quadro),
+            (bpy.app.handlers.animation_playback_post, _ao_mudar_o_quadro), (bpy.app.handlers.load_post, _ao_abrir))
 
 
 def register() -> None:
@@ -281,7 +310,7 @@ def register() -> None:
 
 
 def unregister() -> None:
-    for funcao in (_refazer, _seguir_o_shading):
+    for funcao in (_refazer, _seguir_o_shading, _esconder_a_cena):
         if bpy.app.timers.is_registered(funcao):
             bpy.app.timers.unregister(funcao)
     bpy.types.IMAGE_HT_header.remove(_no_cabecalho_da_fita)
