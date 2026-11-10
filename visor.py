@@ -460,26 +460,8 @@ class SALA_OT_abrir_visor(bpy.types.Operator):
         nova.type = "IMAGE_EDITOR"
         nova.spaces.active.image = imagem
         bpy.app.timers.register(lambda: _encaixar_imagem(janela, nova), first_interval=0.0)
-        # Embaixo da fita, a faixa de 3D View em que as superfícies são desenhadas (ao_vivo.py).
-        antes = set(janela.screen.areas)
-        with contexto.temp_override(window=janela, screen=janela.screen, area=nova):
-            bpy.ops.screen.area_split(direction="HORIZONTAL", factor=VISOR.fracao_da_faixa_de_desenho)
-        faixa = next(a for a in janela.screen.areas if a not in antes)
-        faixa.type = "VIEW_3D"
-        ao_vivo.preparar_faixa(faixa)
-
-        vista = area.spaces.active
-        # A cena some desta vista: o que se vê é a sala simulada, desenhada por marcas.py.
-        for propriedade in vista.bl_rna.properties:
-            if propriedade.identifier.startswith("show_object_viewport_"):
-                setattr(vista, propriedade.identifier, False)
-        vista.shading.type = "SOLID"
-        vista.shading.background_type = "VIEWPORT"
-        vista.shading.background_color = VISOR.cor_fora_da_sala
-        vista.overlay.show_overlays = False
-        vista.show_gizmo = False
-        # Os botões de shading do cabeçalho mudariam só a sala simulada: o shading do visor fica no cabeçalho da fita.
-        vista.show_region_header = False
+        # A sala simulada: a cena desenhada nela dá as texturas das superfícies, que a cobrem (ao_vivo.py, marcas.py).
+        ao_vivo.preparar_a_vista(area)
         regiao = next(r for r in area.regions if r.type == "WINDOW")
         pos_no_olho(area, regiao, camera, cena.visor_da_sala.campo)
         if not bpy.app.timers.is_registered(_acompanhar_as_janelas):

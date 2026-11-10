@@ -6,8 +6,8 @@ shading (cor, luz) vêm da 3D View do artista, a maior fora das janelas do visor
 (marcas.py) mostram essas texturas. Mexer na cena, mudar o quadro ou o shading refaz as texturas depois de `atraso_s`
 parado; durante a reprodução, só quando ela para.
 
-O desenho precisa de uma 3D View sem as sobreposições (grade, câmeras, luzes), e a do artista não pode perdê-las: a janela
-do visor tem, embaixo, uma faixa de 3D View só para isso. O Rendered só aparece entre os shadings do visor quando o motor da
+O desenho usa a própria sala simulada, que fica sem as sobreposições (grade, câmeras, luzes) e no shading do visor: a cena
+aparece nela, mas as superfícies desenhadas por cima a cobrem toda, porque o olho está dentro da sala. O Rendered só aparece entre os shadings do visor quando o motor da
 cena desenha fora da tela (Eevee, Workbench); com o Cycles, sairia preto. Para ver a fita com o render da cena, o painel
 tem Renderizar a fita (visor.atualizar).
 """
@@ -22,7 +22,7 @@ from .visor import SALA, VISOR
 MOTORES_DA_VISTA = {"BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"}
 
 _texturas: dict[str, gpu.types.GPUOffScreen] = {}
-_estado: dict = {"sujo": False, "assinatura": None}
+_estado: dict = {"sujo": False, "assinatura": None, "desenhando": False}
 _desenhos: list[tuple[type, object]] = []
 
 
@@ -39,14 +39,14 @@ def vista_do_artista() -> bpy.types.SpaceView3D | None:
     return max(areas, key=lambda a: a.width * a.height).spaces.active
 
 
-def e_faixa(area: bpy.types.Area) -> bool:
-    """A faixa de desenho é a 3D View da janela do visor que mostra a cena (a sala simulada a esconde)."""
-    return area.type == "VIEW_3D" and area.spaces.active.show_object_viewport_mesh
+def vistas() -> list[bpy.types.Area]:
+    """As sala simuladas abertas (a 3D View de cada janela do visor)."""
+    return [area for area, _regiao in visor.vistas_do_olho()]
 
 
-def faixas() -> list[bpy.types.Area]:
-    return [area for janela in bpy.context.window_manager.windows if _na_janela_do_visor(janela)
-            for area in janela.screen.areas if e_faixa(area)]
+def desenhando_fora_da_tela() -> bool:
+    """Enquanto as texturas são desenhadas: os desenhos da sala simulada (marcas.py) ficam de fora delas."""
+    return _estado["desenhando"]
 
 
 def _no_cabecalho_da_fita(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
@@ -56,13 +56,16 @@ def _no_cabecalho_da_fita(menu: bpy.types.Header, contexto: bpy.types.Context) -
     menu.layout.prop(contexto.scene.visor_da_sala, "shading", expand=True, icon_only=True)
 
 
-def preparar_faixa(area: bpy.types.Area) -> None:
+def preparar_a_vista(area: bpy.types.Area) -> None:
+    """A sala simulada mostra a cena (para as texturas) sem sobreposições, sem gizmos e sem cabeçalho: os botões de shading
+    do cabeçalho dela ficariam fora do shading do visor, que mora no cabeçalho da fita."""
     espaco = area.spaces.active
+    for propriedade in espaco.bl_rna.properties:
+        if propriedade.identifier.startswith("show_object_viewport_") and not getattr(espaco, propriedade.identifier):
+            setattr(espaco, propriedade.identifier, True)
     espaco.overlay.show_overlays = False
     espaco.show_gizmo = False
     espaco.show_region_header = False
-    espaco.show_region_toolbar = False
-    espaco.show_region_ui = False
 
 
 # O Blender só guarda a lista de um EnumProperty dinâmico enquanto o Python a referencia.
@@ -128,17 +131,18 @@ def _redesenhar(tipos: set[str]) -> None:
 
 
 def _refazer() -> None:
-    """Copia o shading da vista do artista para a faixa e pede a ela que redesenhe as texturas."""
+    """Põe a sala simulada no shading do visor, com a cor e a luz da vista do artista, e pede a ela as texturas."""
     origem = vista_do_artista()
     cena = bpy.context.window_manager.windows[0].scene if bpy.context.window_manager.windows else None
-    if origem is None or cena is None or not faixas():
+    if origem is None or cena is None or not vistas():
         return None
-    for area in faixas():
+    for area in vistas():
+        preparar_a_vista(area)
         _copiar_shading(origem, area.spaces.active, shading_do_visor(cena))
     _estado["assinatura"] = _assinatura(origem, shading_do_visor(cena))
     tela_da_fita(cena)
     _estado["sujo"] = True
-    for area in faixas():
+    for area in vistas():
         area.tag_redraw()
     return None
 
@@ -154,7 +158,7 @@ def pedir() -> None:
 
 def _seguir_o_shading() -> float | None:
     """Pede um desenho novo quando o shading da vista do artista muda. Para sozinho sem janela do visor."""
-    if not faixas():
+    if not vistas():
         return None
     origem = vista_do_artista()
     cena = bpy.context.window_manager.windows[0].scene
@@ -175,11 +179,9 @@ def textura(superficie: str) -> gpu.types.GPUTexture | None:
 
 
 def _desenhar_as_superficies() -> None:
-    """Na faixa, quando há pedido: cada superfície pela câmera dela, no tamanho dela na fita."""
+    """Na sala simulada, quando há pedido: cada superfície pela câmera dela, no tamanho dela na fita."""
     contexto = bpy.context
-    if not _estado["sujo"] or contexto.area is None or not e_faixa(contexto.area):
-        return
-    if not contexto.screen.get(VISOR.marca_da_janela):
+    if not _estado["sujo"] or contexto.area is None or contexto.area.as_pointer() not in {a.as_pointer() for a in vistas()}:
         return
     _estado["sujo"] = False
     cena = contexto.scene
@@ -200,8 +202,12 @@ def _desenhar_as_superficies() -> None:
             if fora is not None:
                 fora.free()
             fora = _texturas[nome] = gpu.types.GPUOffScreen(largura, altura)
-        fora.draw_view3d(cena, contexto.view_layer, contexto.space_data, contexto.region, camera.matrix_world.inverted(),
-                         camera.calc_matrix_camera(grafo, x=largura, y=altura), do_color_management=True)
+        _estado["desenhando"] = True
+        try:
+            fora.draw_view3d(cena, contexto.view_layer, contexto.space_data, contexto.region, camera.matrix_world.inverted(),
+                             camera.calc_matrix_camera(grafo, x=largura, y=altura), do_color_management=True)
+        finally:
+            _estado["desenhando"] = False
     _redesenhar({"VIEW_3D", "IMAGE_EDITOR"})
 
 
@@ -235,7 +241,7 @@ def _desenhar_na_fita() -> None:
 
 @bpy.app.handlers.persistent
 def _ao_mudar(_cena: bpy.types.Scene, _grafo: object = None) -> None:
-    if not faixas():
+    if not vistas():
         return
     tela = bpy.context.screen
     if tela is not None and tela.is_animation_playing:
@@ -245,7 +251,7 @@ def _ao_mudar(_cena: bpy.types.Scene, _grafo: object = None) -> None:
 
 @bpy.app.handlers.persistent
 def _ao_parar(_cena: bpy.types.Scene, _grafo: object = None) -> None:
-    if faixas():
+    if vistas():
         pedir()
 
 
@@ -256,7 +262,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
         fora.free()
     _texturas.clear()
     _estado["assinatura"] = None
-    if faixas():
+    if vistas():
         seguir()
 
 

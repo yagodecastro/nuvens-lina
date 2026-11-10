@@ -44,7 +44,6 @@ class Visor:
     espessura_das_divisorias_px: float
     primeira_parede_da_fita: str
     fracao_da_area_na_fita: float
-    fracao_da_faixa_de_desenho: float
     cor_da_porta: tuple[float, float, float, float]
     espessura_da_porta_px: float
     passo_do_olho_m: float
@@ -184,7 +183,7 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
                  _rgba(v["cor_das_letras"]), int(v["tamanho_das_letras_px"]), float(v["letras_acima_do_topo_px"]),
                  _rgba(v["cor_do_teto"]), _rgba(v["cor_das_divisorias"]), float(v["espessura_das_divisorias_px"]),
                  str(v["primeira_parede_da_fita"]), float(v["fracao_da_area_na_fita"]),
-                 float(v["fracao_da_faixa_de_desenho"]), _rgba(v["cor_da_porta"]),
+ _rgba(v["cor_da_porta"]),
                  float(v["espessura_da_porta_px"]), float(v["passo_do_olho_m"]), bool(v["inverter_arrasto"]),
                  float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]), str(v["rotulo_no_cabecalho"]))
 

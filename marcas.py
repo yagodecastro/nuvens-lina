@@ -19,9 +19,9 @@ _desenhos: list[tuple[type, object]] = []
 
 
 def _na_vista_do_olho() -> bool:
-    """A sala simulada da janela do visor; a faixa de desenho, na mesma janela, fica de fora."""
-    tela, area = bpy.context.screen, bpy.context.area
-    return tela is not None and bool(tela.get(VISOR.marca_da_janela)) and area is not None and not ao_vivo.e_faixa(area)
+    """A sala simulada da janela do visor, fora do desenho das texturas (que passa pela mesma vista)."""
+    tela = bpy.context.screen
+    return tela is not None and bool(tela.get(VISOR.marca_da_janela)) and not ao_vivo.desenhando_fora_da_tela()
 
 
 def superficies(sala: bpy.types.Object) -> dict[str, list[Vector]]:
@@ -128,14 +128,15 @@ def _desenhar_na_cena() -> None:
     try:
         sala = visor.sala_do_visor(cena)
         cantos = superficies(sala)
-        _desenhar_a_projecao(sala, cantos)
     except RuntimeError:
         return
-    # De dentro da sala nada esconde nada: as marcas vão por cima das superfícies, sem teste de profundidade.
+    # A cena aparece na vista (é dela que saem as texturas): as superfícies e o teto a cobrem, sem teste de profundidade,
+    # porque o olho está dentro da sala. As marcas vão por cima.
     estado_da_profundidade = gpu.state.depth_test_get()
     gpu.state.depth_test_set("NONE")
+    _desenhar_a_projecao(sala, cantos)
     gpu.state.blend_set("ALPHA")
-    if opcoes.teto and VISOR.superficie_do_piso in cantos:
+    if VISOR.superficie_do_piso in cantos:
         paredes = [p for nome, ps in cantos.items() if nome != VISOR.superficie_do_piso for p in ps]
         piso = cantos[VISOR.superficie_do_piso]
         subir = max(_altura(p, sala) for p in paredes) - max(_altura(p, sala) for p in piso)
@@ -143,7 +144,7 @@ def _desenhar_na_cena() -> None:
         teto = [p + acima for p in _bordas(piso)[::2]]
         sombreador = gpu.shader.from_builtin("UNIFORM_COLOR")
         lote = batch_for_shader(sombreador, "TRIS", {"pos": [tuple(p) for p in teto]}, indices=[(0, 1, 2), (0, 2, 3)])
-        sombreador.uniform_float("color", VISOR.cor_do_teto)
+        sombreador.uniform_float("color", VISOR.cor_do_teto if opcoes.teto else (*VISOR.cor_fora_da_sala, 1.0))
         lote.draw(sombreador)
     if opcoes.arestas:
         linhas = [tuple(p) for ps in cantos.values() for p in _bordas(ps)]
