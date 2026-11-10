@@ -265,11 +265,19 @@ _tamanhos: dict[int, tuple[int, int]] = {}
 
 
 def _acompanhar_as_janelas() -> float | None:
-    """Refaz a vista do olho quando a janela do visor muda de tamanho. Para sozinho quando não há janela do visor."""
+    """Refaz a vista do olho e encaixa a fita de novo quando a janela do visor muda de tamanho. Para sozinho quando não há
+    janela do visor."""
     vistas = vistas_do_olho()
     if not vistas:
         _tamanhos.clear()
         return None
+    for janela in bpy.context.window_manager.windows:
+        if not janela.screen.get(VISOR.marca_da_janela):
+            continue
+        for area in janela.screen.areas:
+            if area.type == "IMAGE_EDITOR" and _tamanhos.get(area.as_pointer()) != (area.width, area.height):
+                _tamanhos[area.as_pointer()] = (area.width, area.height)
+                _encaixar_imagem(janela, area)
     for area, regiao in vistas:
         tamanho = (regiao.width, regiao.height)
         if _tamanhos.get(area.as_pointer()) != tamanho:
@@ -282,8 +290,18 @@ def _acompanhar_as_janelas() -> float | None:
     return VISOR.intervalo_da_janela_s
 
 
+def _cabecalho_embaixo(janela: bpy.types.Window, area: bpy.types.Area) -> None:
+    """O cabeçalho da fita na borda de baixo da janela, e não no meio dela, entre a sala simulada e a fita."""
+    cabecalho = next(r for r in area.regions if r.type == "HEADER")
+    if cabecalho.alignment == "BOTTOM":
+        return
+    with bpy.context.temp_override(window=janela, area=area, region=cabecalho):
+        bpy.ops.screen.region_flip()
+
+
 def _encaixar_imagem(janela: bpy.types.Window, area: bpy.types.Area) -> None:
-    """A fita inteira à vista. Roda depois de a janela nova ser desenhada, quando a área já tem tamanho."""
+    """A fita inteira à vista, ocupando `fracao_da_area_na_fita` da área. Roda depois de a janela ser desenhada, quando a
+    área já tem tamanho, e de novo quando ela muda de tamanho."""
     regiao = next(r for r in area.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=janela, area=area, region=regiao):
         bpy.ops.image.view_all(fit_view=True)
@@ -368,7 +386,7 @@ class SALA_OT_abrir_visor(bpy.types.Operator):
         nova = next(a for a in janela.screen.areas if a not in antes)
         nova.type = "IMAGE_EDITOR"
         nova.spaces.active.image = imagem
-        bpy.app.timers.register(lambda: _encaixar_imagem(janela, nova), first_interval=0.0)
+        _cabecalho_embaixo(janela, nova)
         # A sala simulada: a cena desenhada nela dá as texturas das superfícies, que a cobrem (ao_vivo.py, marcas.py).
         ao_vivo.preparar_a_vista(area)
         regiao = next(r for r in area.regions if r.type == "WINDOW")
