@@ -10,25 +10,31 @@ O desenho usa a própria sala simulada, que fica sem as sobreposições (grade, 
 só aparece nela no quadro em que as texturas são desenhadas, e as superfícies desenhadas por cima a cobrem toda, porque o
 olho está dentro da sala; no resto do tempo ela fica escondida, e girar o olho não desenha a cena. O Rendered só aparece entre os shadings do visor quando o motor da
 cena desenha fora da tela (Eevee, Workbench); com o Cycles, sairia preto. Para ver a fita com o render da cena, o painel
-tem Renderizar a fita (visor.atualizar).
+tem Renderizar a fita (renderizar.py).
 
 No Material Preview e no Rendered do Eevee, o visor desenha com `passadas_do_visor` passadas, e não com as da cena: fora da
 tela, o Eevee faz todas de uma vez para cada superfície (com 16, segundos por parede), enquanto a janela faz uma por quadro.
 As da cena voltam logo depois do desenho.
+
+O desenho fora da tela é copiado para uma textura simples e liberado em seguida. Guardado até o Blender fechar, ele seria
+liberado pelo Python depois de o Blender já ter liberado o arquivo, e o Blender caía ao sair.
 """
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
+from mathutils import Matrix
 
 from . import visor
 from .visor import SALA, VISOR
 
 # Motores que desenham em Rendered fora da tela; com os outros, o visor não oferece o Rendered.
 MOTORES_DA_VISTA = {"BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"}
+# Motor que não tem o Material Preview, como na 3D View.
+MOTOR_SEM_MATERIAL = "BLENDER_WORKBENCH"
 # Shadings que o Eevee desenha. Fora da tela, ele faz todas as passadas de uma vez, e não uma por quadro como na janela.
 SHADINGS_DO_EEVEE = {"MATERIAL", "RENDERED"}
 
-_texturas: dict[str, gpu.types.GPUOffScreen] = {}
+_texturas: dict[str, gpu.types.GPUTexture] = {}
 _estado: dict = {"sujo": False, "assinatura": None, "desenhando": False, "passadas_da_cena": None, "ignorar_a_troca": False}
 _desenhos: list[tuple[type, object]] = []
 
@@ -116,17 +122,26 @@ _shadings_para_escolher: list[tuple[str, str, str, str, int]] = []
 
 def shadings(_grupo: object, contexto: bpy.types.Context | None) -> list[tuple[str, str, str, str, int]]:
     """Os shadings da 3D View, com os nomes e ícones do Blender, sem o Rendered quando o motor da cena não desenha fora da
-    tela."""
+    tela e sem o Material Preview no Workbench."""
     motor = contexto.scene.render.engine if contexto is not None and contexto.scene is not None else ""
-    _shadings_para_escolher[:] = [(i.identifier, i.name, i.description, i.icon, i.value)
-                                  for i in bpy.types.View3DShading.bl_rna.properties["type"].enum_items
-                                  if i.identifier != "RENDERED" or motor in MOTORES_DA_VISTA]
+    _shadings_para_escolher[:] = _shadings_do_motor(motor)
     return _shadings_para_escolher
 
 
+def _shadings_do_motor(motor: str) -> list[tuple[str, str, str, str, int]]:
+    return [(i.identifier, i.name, i.description, i.icon, i.value)
+            for i in bpy.types.View3DShading.bl_rna.properties["type"].enum_items
+            if (i.identifier != "RENDERED" or motor in MOTORES_DA_VISTA)
+            and (i.identifier != "MATERIAL" or motor != MOTOR_SEM_MATERIAL)]
+
+
 def shading_do_visor(cena: bpy.types.Scene) -> str:
-    """O shading escolhido para o visor; Solid quando a escolha deixou de valer (Rendered e o motor virou o Cycles)."""
-    return cena.visor_da_sala.shading or "SOLID"
+    """O shading escolhido para o visor, ou o `shading_de_partida` quando a escolha deixou de valer com o motor da cena
+    (Rendered e o motor virou o Cycles, Material Preview e o motor virou o Workbench). Lê o número guardado, porque ler a
+    propriedade com a escolha fora da lista enche o console de avisos."""
+    padrao = bpy.types.View3DShading.bl_rna.properties["type"].enum_items[VISOR.shading_de_partida].value
+    valor = cena.visor_da_sala.get("shading", padrao)
+    return next((item[0] for item in _shadings_do_motor(cena.render.engine) if item[4] == valor), VISOR.shading_de_partida)
 
 
 def _propriedades_do_shading(shading: bpy.types.View3DShading) -> list[str]:
@@ -218,8 +233,23 @@ def seguir() -> None:
 
 
 def textura(superficie: str) -> gpu.types.GPUTexture | None:
-    fora = _texturas.get(superficie)
-    return None if fora is None else fora.texture_color
+    return _texturas.get(superficie)
+
+
+def _copiar(origem: gpu.types.GPUTexture, destino: gpu.types.GPUTexture) -> None:
+    """Desenha `origem` cobrindo `destino` inteiro, sem mistura."""
+    sombreador = gpu.shader.from_builtin("IMAGE")
+    lote = batch_for_shader(sombreador, "TRI_FAN", {"pos": [(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (1.0, 1.0, 0.0), (-1.0, 1.0, 0.0)],
+                                                    "texCoord": [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]})
+    quadro = gpu.types.GPUFrameBuffer(color_slots=destino)
+    with quadro.bind():
+        quadro.viewport_set(0, 0, destino.width, destino.height)
+        gpu.state.blend_set("NONE")
+        with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+            gpu.matrix.load_identity()
+            gpu.matrix.load_projection_matrix(Matrix.Identity(4))
+            sombreador.uniform_sampler("image", origem)
+            lote.draw(sombreador)
 
 
 def _desenhar_as_superficies() -> None:
@@ -241,17 +271,18 @@ def _desenhar_as_superficies() -> None:
         superficie = SALA.superficie(nome)
         largura = max(1, round(superficie.largura_m * SALA.pixels_por_metro * escala))
         altura = max(1, round(superficie.altura_m * SALA.pixels_por_metro * escala))
-        fora = _texturas.get(nome)
-        if fora is None or (fora.width, fora.height) != (largura, altura):
-            if fora is not None:
-                fora.free()
-            fora = _texturas[nome] = gpu.types.GPUOffScreen(largura, altura)
+        guardada = _texturas.get(nome)
+        if guardada is None or (guardada.width, guardada.height) != (largura, altura):
+            guardada = _texturas[nome] = gpu.types.GPUTexture((largura, altura), format="RGBA8")
+        fora = gpu.types.GPUOffScreen(largura, altura)
         _estado["desenhando"] = True
         try:
             fora.draw_view3d(cena, contexto.view_layer, contexto.space_data, contexto.region, camera.matrix_world.inverted(),
                              camera.calc_matrix_camera(grafo, x=largura, y=altura), do_color_management=True)
+            _copiar(fora.texture_color, guardada)
         finally:
             _estado["desenhando"] = False
+            fora.free()
     if not bpy.app.timers.is_registered(_esconder_a_cena):
         bpy.app.timers.register(_esconder_a_cena, first_interval=0.0)
     _redesenhar({"VIEW_3D", "IMAGE_EDITOR"})
@@ -286,13 +317,11 @@ def _desenhar_na_fita() -> None:
 
 
 def _muda_as_superficies(grafo: bpy.types.Depsgraph) -> bool:
-    """Se a atualização mexe no que as câmeras da sala veem. Ficam de fora a cena sem nada marcado, que é o que mostrar e
-    esconder a cena na sala simulada produz, e a câmera do olho, que só muda a sala simulada."""
+    """Se a atualização mexe no que as câmeras da sala veem. Fica de fora a cena sem nada marcado, que é o que mostrar e
+    esconder a cena na sala simulada produz."""
     for atualizacao in grafo.updates:
         marcada = atualizacao.is_updated_geometry or atualizacao.is_updated_transform or atualizacao.is_updated_shading
         if isinstance(atualizacao.id, bpy.types.Scene) and not marcada:
-            continue
-        if atualizacao.id.name.startswith(VISOR.nome_do_olhar):
             continue
         return True
     return False
@@ -322,8 +351,6 @@ def _ao_mudar_o_quadro(_cena: bpy.types.Scene, _grafo: object = None) -> None:
 @bpy.app.handlers.persistent
 def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     """Num arquivo salvo com a janela do visor, as texturas recomeçam do zero."""
-    for fora in _texturas.values():
-        fora.free()
     _texturas.clear()
     _estado["assinatura"] = None
     if vistas():
@@ -354,6 +381,4 @@ def unregister() -> None:
     for espaco, desenho in _desenhos:
         espaco.draw_handler_remove(desenho, "WINDOW")
     _desenhos.clear()
-    for fora in _texturas.values():
-        fora.free()
     _texturas.clear()

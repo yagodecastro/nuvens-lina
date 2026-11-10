@@ -30,6 +30,8 @@ class Visor:
     inclinacao_do_piso: float
     atraso_s: float
     passadas_do_visor: int
+    shading_de_partida: str
+    recorte_do_olho: tuple[float, float]
     graus_por_pixel: float
     graus_por_passo_da_roda: float
     marca_da_janela: str
@@ -169,6 +171,13 @@ def ao_soltar(arquivo: Path = ARQUIVO) -> AoSoltar:
     return AoSoltar(str(a["propriedade"]), str(a["propriedade_do_lugar"]))
 
 
+def _recorte(valores: list) -> tuple[float, float]:
+    perto, longe = (float(v) for v in valores)
+    if not 0 < perto < longe:
+        raise ValueError(f"visor.recorte_do_olho_m precisa de (perto, longe), com 0 < perto < longe; veio {valores}")
+    return perto, longe
+
+
 def visor(arquivo: Path = ARQUIVO) -> Visor:
     v = _tabela(arquivo)["visor"]
     campo = [float(c) for c in v["campo_graus"]]
@@ -178,7 +187,7 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
                  str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), str(v["nome_do_render"]),
                  float(v["escala"]),
                  campo[0], campo[1], campo[2], float(v["inclinacao_maxima_graus"]), float(v["inclinacao_do_piso_graus"]),
-                 float(v["atraso_s"]), int(v["passadas_do_visor"]), float(v["graus_por_pixel"]),
+                 float(v["atraso_s"]), int(v["passadas_do_visor"]), str(v["shading_de_partida"]), _recorte(v["recorte_do_olho_m"]), float(v["graus_por_pixel"]),
                  float(v["graus_por_passo_da_roda"]), str(v["marca_da_janela"]), float(v["intervalo_da_janela_s"]),
                  str(v["prefixo_da_superficie"]), _rgba(v["cor_das_arestas"]), float(v["espessura_das_arestas_px"]),
                  _rgba(v["cor_das_letras"]), int(v["tamanho_das_letras_px"]), float(v["letras_acima_do_topo_px"]),

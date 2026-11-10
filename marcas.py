@@ -185,7 +185,7 @@ def _desenhar_letras() -> None:
 
 def retangulos_da_fita(primeira: str) -> dict[str, tuple[float, float, float, float]]:
     """Onde cada superfície fica na fita, em fração da imagem (x0, y0, x1, y1, com y de baixo para cima), pela mesma conta
-    da fita ao vivo e de `visor.atualizar` (`visor.lugares_na_fita`)."""
+    da fita ao vivo e de Renderizar a fita (`visor.lugares_na_fita`)."""
     lugares = visor.lugares_na_fita(primeira)
     largura, altura = visor.tamanho_da_fita()
     return {nome: (x / largura, y / altura, min(1.0, (x + w) / largura), (y + h) / altura)
