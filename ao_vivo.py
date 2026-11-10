@@ -1,14 +1,15 @@
 """Visor ao vivo: as cinco superfícies da sala desenhadas como a 3D View se desenha, e não renderizadas.
 
-Cada superfície é desenhada pela câmera dela numa textura fora da tela (`GPUOffScreen.draw_view3d`), no Viewport Shading
-da 3D View do artista (a maior fora das janelas do visor) e com os Pontos na janela dela. A fita (Image Editor) e a sala
-simulada (marcas.py) mostram essas texturas. Mexer na cena, mudar o quadro ou o shading refaz as texturas depois de
-`atraso_s` parado; durante a reprodução, só quando ela para.
+Cada superfície é desenhada pela câmera dela numa textura fora da tela (`GPUOffScreen.draw_view3d`), no shading escolhido
+para o visor (no cabeçalho da fita, na janela do visor, ou no painel) e com os Pontos na janela. Os outros ajustes do
+shading (cor, luz) vêm da 3D View do artista, a maior fora das janelas do visor. A fita (Image Editor) e a sala simulada
+(marcas.py) mostram essas texturas. Mexer na cena, mudar o quadro ou o shading refaz as texturas depois de `atraso_s`
+parado; durante a reprodução, só quando ela para.
 
 O desenho precisa de uma 3D View sem as sobreposições (grade, câmeras, luzes), e a do artista não pode perdê-las: a janela
-do visor tem, embaixo, uma faixa de 3D View só para isso, que copia o shading da do artista. Em Rendered com o Cycles, o
-desenho fora da tela sai preto: a faixa usa o Material Preview, e o painel avisa. Para ver a fita com o render da cena, o
-painel tem Renderizar a fita (visor.atualizar).
+do visor tem, embaixo, uma faixa de 3D View só para isso. O Rendered só aparece entre os shadings do visor quando o motor da
+cena desenha fora da tela (Eevee, Workbench); com o Cycles, sairia preto. Para ver a fita com o render da cena, o painel
+tem Renderizar a fita (visor.atualizar).
 """
 import bpy
 import gpu
@@ -17,7 +18,7 @@ from gpu_extras.batch import batch_for_shader
 from . import visor
 from .visor import SALA, VISOR
 
-# Motores que desenham em Rendered fora da tela; com os outros, a faixa usa o Material Preview.
+# Motores que desenham em Rendered fora da tela; com os outros, o visor não oferece o Rendered.
 MOTORES_DA_VISTA = {"BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"}
 
 _texturas: dict[str, gpu.types.GPUOffScreen] = {}
@@ -48,6 +49,13 @@ def faixas() -> list[bpy.types.Area]:
             for area in janela.screen.areas if e_faixa(area)]
 
 
+def _no_cabecalho_da_fita(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
+    """Na janela do visor, o shading do visor fica no cabeçalho da fita, com os ícones do Blender."""
+    if contexto.screen is None or not contexto.screen.get(VISOR.marca_da_janela):
+        return
+    menu.layout.prop(contexto.scene.visor_da_sala, "shading", expand=True, icon_only=True)
+
+
 def preparar_faixa(area: bpy.types.Area) -> None:
     espaco = area.spaces.active
     espaco.overlay.show_overlays = False
@@ -57,10 +65,23 @@ def preparar_faixa(area: bpy.types.Area) -> None:
     espaco.show_region_ui = False
 
 
-def shading_seguido(origem: bpy.types.SpaceView3D, motor: str) -> str:
-    """O tipo de shading que a faixa usa: o da vista do artista, menos Rendered com motor que não desenha fora da tela."""
-    tipo = origem.shading.type
-    return "MATERIAL" if tipo == "RENDERED" and motor not in MOTORES_DA_VISTA else tipo
+# O Blender só guarda a lista de um EnumProperty dinâmico enquanto o Python a referencia.
+_shadings_para_escolher: list[tuple[str, str, str, str, int]] = []
+
+
+def shadings(_grupo: object, contexto: bpy.types.Context | None) -> list[tuple[str, str, str, str, int]]:
+    """Os shadings da 3D View, com os nomes e ícones do Blender, sem o Rendered quando o motor da cena não desenha fora da
+    tela."""
+    motor = contexto.scene.render.engine if contexto is not None and contexto.scene is not None else ""
+    _shadings_para_escolher[:] = [(i.identifier, i.name, i.description, i.icon, i.value)
+                                  for i in bpy.types.View3DShading.bl_rna.properties["type"].enum_items
+                                  if i.identifier != "RENDERED" or motor in MOTORES_DA_VISTA]
+    return _shadings_para_escolher
+
+
+def shading_do_visor(cena: bpy.types.Scene) -> str:
+    """O shading escolhido para o visor; Solid quando a escolha deixou de valer (Rendered e o motor virou o Cycles)."""
+    return cena.visor_da_sala.shading or "SOLID"
 
 
 def _propriedades_do_shading(shading: bpy.types.View3DShading) -> list[str]:
@@ -68,19 +89,20 @@ def _propriedades_do_shading(shading: bpy.types.View3DShading) -> list[str]:
             if not p.is_readonly and p.type not in {"POINTER", "COLLECTION"} and p.identifier != "rna_type"]
 
 
-def _assinatura(origem: bpy.types.SpaceView3D, motor: str) -> tuple:
+def _assinatura(origem: bpy.types.SpaceView3D, tipo: str) -> tuple:
     valores = [getattr(origem.shading, nome) for nome in _propriedades_do_shading(origem.shading)]
-    return (motor, shading_seguido(origem, motor), *(tuple(v) if hasattr(v, "__len__") and not isinstance(v, str) else v
-                                                      for v in valores))
+    return (tipo, *(tuple(v) if hasattr(v, "__len__") and not isinstance(v, str) else v for v in valores))
 
 
-def _copiar_shading(origem: bpy.types.SpaceView3D, destino: bpy.types.SpaceView3D, motor: str) -> None:
-    """O tipo e a luz vêm antes: as luzes de estúdio que se podem escolher dependem dos dois."""
-    destino.shading.type = shading_seguido(origem, motor)
+def _copiar_shading(origem: bpy.types.SpaceView3D, destino: bpy.types.SpaceView3D, tipo: str) -> None:
+    """O tipo é o do visor; o resto vem da vista do artista. A luz de estúdio só vem quando os dois tipos são iguais: a
+    lista delas muda com o tipo (as do Solid não existem no Material Preview)."""
+    destino.shading.type = tipo
     destino.shading.light = origem.shading.light
     for nome in _propriedades_do_shading(origem.shading):
-        if nome not in {"type", "light"}:
-            setattr(destino.shading, nome, getattr(origem.shading, nome))
+        if nome in {"type", "light"} or (nome == "studio_light" and origem.shading.type != tipo):
+            continue
+        setattr(destino.shading, nome, getattr(origem.shading, nome))
 
 
 def tela_da_fita(cena: bpy.types.Scene) -> bpy.types.Image:
@@ -112,8 +134,8 @@ def _refazer() -> None:
     if origem is None or cena is None or not faixas():
         return None
     for area in faixas():
-        _copiar_shading(origem, area.spaces.active, cena.render.engine)
-    _estado["assinatura"] = _assinatura(origem, cena.render.engine)
+        _copiar_shading(origem, area.spaces.active, shading_do_visor(cena))
+    _estado["assinatura"] = _assinatura(origem, shading_do_visor(cena))
     tela_da_fita(cena)
     _estado["sujo"] = True
     for area in faixas():
@@ -136,7 +158,7 @@ def _seguir_o_shading() -> float | None:
         return None
     origem = vista_do_artista()
     cena = bpy.context.window_manager.windows[0].scene
-    if origem is not None and _assinatura(origem, cena.render.engine) != _estado["assinatura"]:
+    if origem is not None and _assinatura(origem, shading_do_visor(cena)) != _estado["assinatura"]:
         pedir()
     return VISOR.intervalo_da_janela_s
 
@@ -249,12 +271,14 @@ def register() -> None:
                       bpy.types.SpaceImageEditor.draw_handler_add(_desenhar_na_fita, (), "WINDOW", "POST_PIXEL")))
     for lista, funcao in HANDLERS:
         lista.append(funcao)
+    bpy.types.IMAGE_HT_header.append(_no_cabecalho_da_fita)
 
 
 def unregister() -> None:
     for funcao in (_refazer, _seguir_o_shading):
         if bpy.app.timers.is_registered(funcao):
             bpy.app.timers.unregister(funcao)
+    bpy.types.IMAGE_HT_header.remove(_no_cabecalho_da_fita)
     for lista, funcao in HANDLERS:
         lista.remove(funcao)
     for espaco, desenho in _desenhos:

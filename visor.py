@@ -275,9 +275,14 @@ def _redesenhar_o_olho_e_a_fita(grupo: "VisorDaSala", contexto: bpy.types.Contex
     _redesenhar_a_fita(grupo, contexto)
 
 
-def _ao_mudar_a_escala(_grupo: "VisorDaSala", _contexto: bpy.types.Context) -> None:
+def _pedir_desenho(_grupo: "VisorDaSala", _contexto: bpy.types.Context) -> None:
     from . import ao_vivo
     ao_vivo.pedir()
+
+
+def _shadings(grupo: "VisorDaSala", contexto: bpy.types.Context | None) -> list[tuple[str, str, str, str, int]]:
+    from . import ao_vivo
+    return ao_vivo.shadings(grupo, contexto)
 
 
 # O Blender só guarda a lista de um EnumProperty dinâmico enquanto o Python a referencia.
@@ -369,8 +374,11 @@ def mostrar(contexto: bpy.types.Context, imagem: bpy.types.Image) -> None:
 
 
 class VisorDaSala(bpy.types.PropertyGroup):
+    shading: bpy.props.EnumProperty(name="Shading do visor",
+                                    description="Como o visor desenha as superfícies, como o Viewport Shading da 3D View",
+                                    items=_shadings, default=1, update=_pedir_desenho)
     escala: bpy.props.FloatProperty(name="Escala", description="Fração da resolução da sala em que o visor desenha e renderiza",
-                                    default=VISOR.escala, min=0.05, max=1.0, update=_ao_mudar_a_escala)
+                                    default=VISOR.escala, min=0.05, max=1.0, update=_pedir_desenho)
     sala: bpy.props.PointerProperty(name="Sala do visor", type=bpy.types.Object,
                                     poll=lambda _grupo, objeto: _e_sala(objeto),
                                     description="Vazio: a única sala da cena")
@@ -470,6 +478,8 @@ class SALA_OT_abrir_visor(bpy.types.Operator):
         vista.shading.background_color = VISOR.cor_fora_da_sala
         vista.overlay.show_overlays = False
         vista.show_gizmo = False
+        # Os botões de shading do cabeçalho mudariam só a sala simulada: o shading do visor fica no cabeçalho da fita.
+        vista.show_region_header = False
         regiao = next(r for r in area.regions if r.type == "WINDOW")
         pos_no_olho(area, regiao, camera, cena.visor_da_sala.campo)
         if not bpy.app.timers.is_registered(_acompanhar_as_janelas):
@@ -648,19 +658,10 @@ class SALA_OT_olho_no_centro(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _como_o_visor_desenha(layout: bpy.types.UILayout, cena: bpy.types.Scene) -> None:
-    """O shading que o visor segue, em destaque, e o aviso quando ele não pode seguir."""
-    from . import ao_vivo
+def _como_o_visor_desenha(layout: bpy.types.UILayout, visor: "VisorDaSala") -> None:
     caixa = layout.box()
-    origem = ao_vivo.vista_do_artista()
-    if origem is None:
-        caixa.label(text="Sem 3D View para o visor seguir", icon="ERROR")
-        return
-    nomes = {i.identifier: i.name for i in origem.shading.bl_rna.properties["type"].enum_items}
-    seguido = ao_vivo.shading_seguido(origem, cena.render.engine)
-    caixa.label(text=f"O visor segue o Viewport Shading: {nomes[seguido]}", icon="SHADING_TEXTURE")
-    if seguido != origem.shading.type:
-        caixa.label(text=f"Rendered com {cena.render.engine.title()} não aparece no visor", icon="INFO")
+    caixa.label(text="Shading do visor")
+    caixa.row().prop(visor, "shading", expand=True)
 
 
 class SALA_PT_visor(bpy.types.Panel):
@@ -674,7 +675,7 @@ class SALA_PT_visor(bpy.types.Panel):
         visor = contexto.scene.visor_da_sala
         if len(salas(contexto.scene)) > 1:
             layout.prop(visor, "sala")
-        _como_o_visor_desenha(layout, contexto.scene)
+        _como_o_visor_desenha(layout, visor)
         layout.prop(visor, "escala")
         _opcoes_da_fita(layout, visor)
         linha = layout.row(align=True)
