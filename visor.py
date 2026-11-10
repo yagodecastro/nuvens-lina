@@ -286,15 +286,6 @@ def _acompanhar_as_janelas() -> float | None:
     return VISOR.intervalo_da_janela_s
 
 
-def _cabecalho_embaixo(janela: bpy.types.Window, area: bpy.types.Area) -> None:
-    """O cabeçalho da fita na borda de baixo da janela, e não no meio dela, entre a sala simulada e a fita."""
-    cabecalho = next(r for r in area.regions if r.type == "HEADER")
-    if cabecalho.alignment == "BOTTOM":
-        return
-    with bpy.context.temp_override(window=janela, area=area, region=cabecalho):
-        bpy.ops.screen.region_flip()
-
-
 def _encaixar_imagem(janela: bpy.types.Window, area: bpy.types.Area) -> None:
     """A fita inteira à vista, ocupando `fracao_da_area_na_fita` da área. Roda depois de a janela ser desenhada, quando a
     área já tem tamanho, e de novo quando ela muda de tamanho."""
@@ -379,7 +370,6 @@ class SALA_OT_abrir_visor(bpy.types.Operator):
         nova = next(a for a in janela.screen.areas if a not in antes)
         nova.type = "IMAGE_EDITOR"
         nova.spaces.active.image = imagem
-        _cabecalho_embaixo(janela, nova)
         # A sala simulada: a cena desenhada nela dá as texturas das superfícies, que a cobrem (ao_vivo.py, marcas.py).
         ao_vivo.preparar_a_vista(area)
         regiao = next(r for r in area.regions if r.type == "WINDOW")
