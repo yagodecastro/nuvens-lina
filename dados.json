@@ -17,20 +17,14 @@
    [
     "BLENDER_EEVEE",
     "Eevee",
-    "Renderiza o visor com o Eevee, rápido, em vez do motor da cena"
+    "Renderiza o visor com o Eevee: a fita sai em segundos"
    ],
    [
     "CYCLES",
     "Cycles",
-    "Renderiza o visor com o Cycles, com as amostras da cena, lento"
-   ],
-   [
-    "CENA",
-    "O da cena",
-    "Renderiza o visor com o motor escolhido em Render Properties"
+    "Renderiza o visor com o Cycles, com as amostras da cena: mais fiel ao render final e bem mais lento"
    ]
   ],
-  "motor_da_cena": "CENA",
   "campo_graus": [
    70.0,
    20.0,

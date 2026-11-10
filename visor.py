@@ -166,8 +166,7 @@ def atualizar(cena: bpy.types.Scene) -> bpy.types.Image:
     quadro[..., 3] = 1.0
     try:
         render.image_settings.file_format = "PNG"
-        if cena.visor_da_sala.motor != VISOR.motor_da_cena:
-            render.engine = cena.visor_da_sala.motor
+        render.engine = cena.visor_da_sala.motor
         with tempfile.TemporaryDirectory(prefix="visor-da-sala-") as pasta, marcadores.soltos_da_camera(cena.timeline_markers):
             for camera in cameras:
                 _, _, w, h = lugares[camera[VISOR.propriedade_da_superficie]]
@@ -653,8 +652,10 @@ class SALA_PT_visor(bpy.types.Panel):
         visor = contexto.scene.visor_da_sala
         if len(salas(contexto.scene)) > 1:
             layout.prop(visor, "sala")
+        caixa = layout.box()
+        caixa.label(text="O visor renderiza com", icon="RENDER_STILL")
+        caixa.row().prop(visor, "motor", expand=True)
         layout.prop(visor, "escala")
-        layout.prop(visor, "motor")
         layout.prop(visor, "acompanhar")
         _opcoes_da_fita(layout, visor)
         linha = layout.row(align=True)
