@@ -1,16 +1,15 @@
 """Visor ao vivo: as cinco superfícies da sala desenhadas como a 3D View se desenha, e não renderizadas.
 
 Cada superfície é desenhada pela câmera dela numa textura fora da tela (`GPUOffScreen.draw_view3d`), com os Pontos na
-janela. A janela da Sala (a sala simulada, marcas.py) e a da Fita (Image Editor) mostram essas texturas, e qualquer uma
-delas, aberta sozinha, as desenha. Mexer na cena, mudar o quadro ou o shading refaz as texturas depois de `atraso_s`
-parado; durante a reprodução, só quando ela para.
+janela. A Sala (a sala simulada, marcas.py) e a Fita, cada uma num Image Editor, mostram essas texturas. Mexer na cena,
+mudar o quadro ou o shading refaz as texturas depois de `atraso_s` parado; durante a reprodução, só quando ela para. O
+desenho fora da tela só roda no desenho de uma 3D View: alguma janela precisa ter uma à vista, como a principal.
 
 O desenho usa a 3D View de uma tela do Blender que nenhuma janela mostra (`nome_da_fonte`, criada na primeira vez, como o
-Camera Viewer faz), sem as sobreposições (grade, câmeras, luzes). O shading do visor é o dela: muda pelo cabeçalho da sala
-simulada, como em qualquer 3D View, ou pelos ícones de shading no cabeçalho da Fita, e as duas ficam iguais. A sala
-simulada não mostra a cena: as superfícies a cobrem toda, porque o olho está dentro da sala, e girar o olho não desenha a
-cena. O Rendered só serve quando o motor da cena desenha fora da tela (Eevee, Workbench); com o Cycles, sairia preto, e o
-visor volta ao `shading_de_partida`. Para ver a fita com o render da cena, o painel tem Renderizar a fita (renderizar.py).
+Camera Viewer faz), sem as sobreposições (grade, câmeras, luzes). O shading do visor é o dela, e muda pelos ícones de
+shading no cabeçalho da Sala e da Fita. O Rendered só serve quando o motor da cena desenha fora da tela (Eevee, Workbench);
+com o Cycles, sairia preto, e o visor volta ao `shading_de_partida`. Para ver a fita com o render da cena, o painel tem
+Renderizar a fita (renderizar.py).
 
 No Material Preview e no Rendered do Eevee, o visor desenha com `passadas_do_visor` passadas, e não com as da cena: fora da
 tela, o Eevee faz todas de uma vez para cada superfície (com 16, segundos por parede), enquanto a janela faz uma por quadro.
@@ -33,19 +32,13 @@ MOTORES_DA_VISTA = {"BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"}
 SHADINGS_DO_EEVEE = {"MATERIAL", "RENDERED"}
 
 _texturas: dict[str, gpu.types.GPUTexture] = {}
-_estado: dict = {"sujo": False, "assinatura": None, "assinatura_da_sala": None, "desenhando": False, "passadas_da_cena": None,
-                 "ignorar_a_troca": False}
+_estado: dict = {"sujo": False, "assinatura": None, "passadas_da_cena": None, "ignorar_a_troca": False}
 _desenhos: list[tuple[type, object]] = []
 
 
-def vistas() -> list[bpy.types.Area]:
-    """As salas simuladas abertas (a 3D View de cada janela da Sala)."""
-    return [area for area, _regiao in visor.vistas_do_olho()]
-
-
 def aberto() -> bool:
-    """Se há alguma janela do visor aberta, da Sala ou da Fita."""
-    return any(janela.screen.get(VISOR.marca_da_janela) for janela in bpy.context.window_manager.windows)
+    """Se há alguma Sala ou Fita à vista."""
+    return visor.visores_abertos()
 
 
 def _area_da_fonte() -> bpy.types.Area | None:
@@ -57,7 +50,7 @@ def _area_da_fonte() -> bpy.types.Area | None:
 
 def criar_a_fonte(contexto: bpy.types.Context) -> None:
     """Na primeira vez, a tela da fonte, cópia da tela da janela de onde o visor é aberto, com a maior área como 3D View.
-    Roda no operador que abre a janela do visor, antes dela."""
+    Roda no operador que abre a Sala ou a Fita, antes delas."""
     if bpy.data.screens.get(VISOR.nome_da_fonte) is not None:
         return
     janela = contexto.window
@@ -84,11 +77,6 @@ def fonte() -> bpy.types.Area | None:
         espaco.show_gizmo = False
     mostrar_a_cena(area, True)
     return area
-
-
-def desenhando_fora_da_tela() -> bool:
-    """Enquanto as texturas são desenhadas: os desenhos da sala simulada (marcas.py) ficam de fora delas."""
-    return _estado["desenhando"]
 
 
 def mostrar_a_cena(area: bpy.types.Area, mostrar: bool) -> None:
@@ -121,15 +109,6 @@ def _devolver_as_passadas(cena: bpy.types.Scene) -> None:
     _estado["passadas_da_cena"] = None
 
 
-def preparar_a_vista(area: bpy.types.Area) -> None:
-    """A sala simulada sem a cena, sem sobreposições e sem gizmos, e com o cabeçalho, onde fica o shading do visor."""
-    espaco = area.spaces.active
-    espaco.overlay.show_overlays = False
-    espaco.show_gizmo = False
-    espaco.show_region_header = True
-    mostrar_a_cena(area, False)
-
-
 def _propriedades_do_shading(shading: bpy.types.View3DShading) -> list[str]:
     return [p.identifier for p in shading.bl_rna.properties
             if not p.is_readonly and p.type not in {"POINTER", "COLLECTION"} and p.identifier != "rna_type"]
@@ -140,26 +119,8 @@ def _assinatura(espaco: bpy.types.SpaceView3D) -> tuple:
     return tuple(tuple(v) if hasattr(v, "__len__") and not isinstance(v, str) else v for v in valores)
 
 
-def _copiar_shading(origem: bpy.types.SpaceView3D, destino: bpy.types.SpaceView3D) -> None:
-    """O tipo primeiro, depois a luz e o resto: a lista das luzes de estúdio muda com o tipo e com a luz."""
-    destino.shading.type = origem.shading.type
-    destino.shading.light = origem.shading.light
-    for nome in _propriedades_do_shading(origem.shading):
-        if nome not in {"type", "light"}:
-            setattr(destino.shading, nome, getattr(origem.shading, nome))
-
-
-def _igualar_os_shadings(espaco: bpy.types.SpaceView3D) -> bool:
-    """Leva à fonte o shading mudado no cabeçalho de uma sala simulada, e o da fonte às salas simuladas. Diz se o da fonte
-    mudou desde o último desenho."""
-    salas = [area.spaces.active for area in vistas()]
-    mudada = next((s for s in salas if _assinatura(s) != _estado["assinatura_da_sala"]), None)
-    if mudada is not None and _estado["assinatura_da_sala"] is not None:
-        _copiar_shading(mudada, espaco)
-    for sala in salas:
-        if _assinatura(sala) != _assinatura(espaco):
-            _copiar_shading(espaco, sala)
-    _estado["assinatura_da_sala"] = _assinatura(espaco)
+def _shading_mudou(espaco: bpy.types.SpaceView3D) -> bool:
+    """Se o shading da fonte mudou desde o último desenho."""
     return _assinatura(espaco) != _estado["assinatura"]
 
 
@@ -192,7 +153,7 @@ def _redesenhar(tipos: set[str]) -> None:
 
 
 def _refazer() -> None:
-    """Pede as texturas no próximo desenho de uma janela do visor."""
+    """Pede as texturas no próximo desenho de uma 3D View."""
     cena = bpy.context.window_manager.windows[0].scene if bpy.context.window_manager.windows else None
     if cena is None or not aberto():
         return None
@@ -200,9 +161,7 @@ def _refazer() -> None:
     if area is None:
         return None
     espaco = area.spaces.active
-    _igualar_os_shadings(espaco)
     _shading_que_desenha(espaco, cena.render.engine)
-    _igualar_os_shadings(espaco)
     _estado["assinatura"] = _assinatura(espaco)
     _baixar_as_passadas(cena, espaco.shading.type)
     tela_da_fita(cena)
@@ -221,12 +180,12 @@ def pedir() -> None:
 
 
 def _seguir_o_shading() -> float | None:
-    """Pede um desenho novo quando o shading do visor muda, numa sala simulada ou na Fita. Para sozinho sem janela do
-    visor."""
+    """Pede um desenho novo quando o shading do visor muda, no cabeçalho da Sala ou da Fita. Para sozinho sem Sala nem Fita
+    à vista."""
     if not aberto():
         return None
     area = fonte()
-    if area is not None and _igualar_os_shadings(area.spaces.active):
+    if area is not None and _shading_mudou(area.spaces.active):
         pedir()
     return VISOR.intervalo_da_janela_s
 
@@ -258,7 +217,7 @@ def _copiar(origem: gpu.types.GPUTexture, destino: gpu.types.GPUTexture) -> None
 
 
 def _desenhar_as_superficies() -> None:
-    """No desenho de qualquer 3D View, com uma janela do visor aberta e um pedido: cada superfície pela câmera dela, no
+    """No desenho de qualquer 3D View, com a Sala ou a Fita à vista e um pedido: cada superfície pela câmera dela, no
     tamanho dela na fita, pela 3D View da fonte."""
     contexto = bpy.context
     if not _estado["sujo"] or not aberto():
@@ -285,13 +244,11 @@ def _desenhar_as_superficies() -> None:
         if guardada is None or (guardada.width, guardada.height) != (largura, altura):
             guardada = _texturas[nome] = gpu.types.GPUTexture((largura, altura), format="RGBA8")
         fora = gpu.types.GPUOffScreen(largura, altura)
-        _estado["desenhando"] = True
         try:
             fora.draw_view3d(cena, contexto.view_layer, area.spaces.active, regiao, camera.matrix_world.inverted(),
                              camera.calc_matrix_camera(grafo, x=largura, y=altura), do_color_management=True)
             _copiar(fora.texture_color, guardada)
         finally:
-            _estado["desenhando"] = False
             fora.free()
     if not bpy.app.timers.is_registered(_depois_do_desenho):
         bpy.app.timers.register(_depois_do_desenho, first_interval=0.0)
@@ -299,14 +256,14 @@ def _desenhar_as_superficies() -> None:
 
 def _depois_do_desenho() -> None:
     """Fora do desenho: o pedido de redesenho feito dentro dele se perde na janela que está sendo desenhada."""
-    _redesenhar({"VIEW_3D", "IMAGE_EDITOR"})
+    _redesenhar({"IMAGE_EDITOR"})
     if bpy.context.window_manager.windows:
         _devolver_as_passadas(bpy.context.window_manager.windows[0].scene)
 
 
-def _no_cabecalho_da_fita(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
-    """Na janela da Fita, os ícones de shading do visor, os mesmos do cabeçalho da sala simulada."""
-    if contexto.screen is None or not contexto.screen.get(VISOR.marca_da_janela):
+def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
+    """Na Sala e na Fita, os ícones de shading do visor."""
+    if not visor.mostra(contexto.space_data, {VISOR.nome_do_olho, VISOR.nome_da_imagem}):
         return
     area = _area_da_fonte()
     if area is not None:
@@ -317,7 +274,7 @@ def _desenhar_na_fita() -> None:
     """No Image Editor com a fita ao vivo, cada textura no retângulo da superfície, espelhada como na fita renderizada."""
     contexto = bpy.context
     espaco = contexto.space_data
-    if espaco is None or espaco.image is None or espaco.image.name != VISOR.nome_da_imagem:
+    if not visor.mostra(espaco, {VISOR.nome_da_imagem}):
         return
     try:
         sala = visor.sala_do_visor(contexto.scene)
@@ -342,8 +299,8 @@ def _desenhar_na_fita() -> None:
 
 
 def _muda_as_superficies(grafo: bpy.types.Depsgraph) -> bool:
-    """Se a atualização mexe no que as câmeras da sala veem. Fica de fora a cena sem nada marcado, que é o que esconder a
-    cena na sala simulada produz."""
+    """Se a atualização mexe no que as câmeras da sala veem. Fica de fora a atualização da cena sem nada
+    marcado, que não chega às câmeras."""
     for atualizacao in grafo.updates:
         marcada = atualizacao.is_updated_geometry or atualizacao.is_updated_transform or atualizacao.is_updated_shading
         if isinstance(atualizacao.id, bpy.types.Scene) and not marcada:
@@ -375,9 +332,9 @@ def _ao_mudar_o_quadro(_cena: bpy.types.Scene, _grafo: object = None) -> None:
 
 @bpy.app.handlers.persistent
 def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
-    """Num arquivo salvo com a janela do visor, as texturas recomeçam do zero."""
+    """Num arquivo salvo com a Sala ou a Fita, as texturas recomeçam do zero."""
     _texturas.clear()
-    _estado["assinatura"] = _estado["assinatura_da_sala"] = None
+    _estado["assinatura"] = None
     if aberto():
         seguir()
 
@@ -395,14 +352,14 @@ def register() -> None:
                       bpy.types.SpaceImageEditor.draw_handler_add(_desenhar_na_fita, (), "WINDOW", "POST_PIXEL")))
     for lista, funcao in HANDLERS:
         lista.append(funcao)
-    bpy.types.IMAGE_HT_header.append(_no_cabecalho_da_fita)
+    bpy.types.IMAGE_HT_header.append(_no_cabecalho)
 
 
 def unregister() -> None:
     for funcao in (_refazer, _seguir_o_shading, _depois_do_desenho):
         if bpy.app.timers.is_registered(funcao):
             bpy.app.timers.unregister(funcao)
-    bpy.types.IMAGE_HT_header.remove(_no_cabecalho_da_fita)
+    bpy.types.IMAGE_HT_header.remove(_no_cabecalho)
     for lista, funcao in HANDLERS:
         lista.remove(funcao)
     for espaco, desenho in _desenhos:

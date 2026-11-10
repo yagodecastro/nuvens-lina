@@ -21,6 +21,7 @@ class Visor:
     ponto_de_vista: str
     nome_do_olhar: str
     nome_da_imagem: str
+    nome_do_olho: str
     nome_do_render: str
     escala: float
     campo_padrao: float
@@ -34,7 +35,7 @@ class Visor:
     recorte_do_olho: tuple[float, float]
     graus_por_pixel: float
     graus_por_passo_da_roda: float
-    marca_da_janela: str
+    fracao_da_divisao: float
     intervalo_da_janela_s: float
     prefixo_da_superficie: str
     cor_das_arestas: tuple[float, float, float, float]
@@ -185,11 +186,12 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
     if len(campo) != 3 or not campo[1] <= campo[0] <= campo[2]:
         raise ValueError(f"visor.campo_graus precisa de (padrão, mínimo, máximo), com o padrão entre os dois; veio {campo}")
     return Visor(str(v["propriedade_da_sala"]), str(v["propriedade_da_superficie"]), str(v["superficie_do_piso"]),
-                 str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), str(v["nome_do_render"]),
+                 str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), str(v["nome_do_olho"]),
+                 str(v["nome_do_render"]),
                  float(v["escala"]),
                  campo[0], campo[1], campo[2], float(v["inclinacao_maxima_graus"]), float(v["inclinacao_do_piso_graus"]),
                  float(v["atraso_s"]), int(v["passadas_do_visor"]), str(v["shading_de_partida"]), _recorte(v["recorte_do_olho_m"]), float(v["graus_por_pixel"]),
-                 float(v["graus_por_passo_da_roda"]), str(v["marca_da_janela"]), float(v["intervalo_da_janela_s"]),
+                 float(v["graus_por_passo_da_roda"]), float(v["fracao_da_divisao"]), float(v["intervalo_da_janela_s"]),
                  str(v["prefixo_da_superficie"]), _rgba(v["cor_das_arestas"]), float(v["espessura_das_arestas_px"]),
                  _rgba(v["cor_das_letras"]), int(v["tamanho_das_letras_px"]), float(v["letras_acima_do_topo_px"]),
                  _rgba(v["cor_do_teto"]), _rgba(v["cor_das_divisorias"]), float(v["espessura_das_divisorias_px"]),

@@ -11,7 +11,7 @@ controle geral, no cabeçalho da 3D View:
 - Travar foco: congela o foco onde está, para o artista se afastar e olhar o mesmo lugar de longe.
 
 O foco é o centro em torno do qual a vista gira (`view_location`), não o olho, a câmera da cena ou as da sala. Vale a 3D View
-em que o artista mexeu por último, fora as do visor da sala. O grupo "Pontos da nuvem" não sabe onde ela está: um timer lê o
+em que o artista mexeu por último. O grupo "Pontos da nuvem" não sabe onde ela está: um timer lê o
 centro a cada `intervalo_do_foco_s` e, quando ele mudou e ficou parado por `espera_do_foco_s`, grava-o na cena. Girar a vista
 não muda o centro, e nada é refeito; arrastá-la para o lado, Frame Selected ou zoom ao ponto refazem as peças quando ela para.
 
@@ -26,7 +26,7 @@ import time
 import bpy
 from mathutils import Matrix, Vector
 
-from . import dados, visor
+from . import dados
 
 LEVE = dados.modo_leve()
 PROPRIEDADES = LEVE.propriedades_da_cena
@@ -53,8 +53,7 @@ _foco: dict = {"gravado": None, "lido": None, "desde": 0.0, "area": None, "vista
 
 
 def _vistas_3d() -> list[bpy.types.Area]:
-    return [area for janela in bpy.context.window_manager.windows if not janela.screen.get(visor.VISOR.marca_da_janela)
-            for area in janela.screen.areas if area.type == "VIEW_3D"]
+    return [area for janela in bpy.context.window_manager.windows for area in janela.screen.areas if area.type == "VIEW_3D"]
 
 
 def centro_da_vista() -> Vector | None:

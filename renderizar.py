@@ -94,8 +94,9 @@ def renderizar_a_fita(cena: bpy.types.Scene) -> bpy.types.Image:
 
 
 def mostrar(contexto: bpy.types.Context, imagem: bpy.types.Image) -> None:
+    """Nos Image Editors da tela, menos a Sala e a Fita ao vivo."""
     for area in contexto.screen.areas:
-        if area.type == "IMAGE_EDITOR":
+        if area.type == "IMAGE_EDITOR" and not visor.mostra(area.spaces.active, {VISOR.nome_do_olho, VISOR.nome_da_imagem}):
             area.spaces.active.image = imagem
             area.tag_redraw()
 
@@ -178,8 +179,7 @@ class SALA_OT_olhar_do_ponto_de_vista(bpy.types.Operator):
             return {"CANCELLED"}
         cena.camera = camera
         cena.render.pixel_aspect_x = cena.render.pixel_aspect_y = 1.0
-        na_janela_do_visor = contexto.screen is not None and contexto.screen.get(VISOR.marca_da_janela)
-        if not na_janela_do_visor and contexto.space_data is not None and contexto.space_data.type == "VIEW_3D":
+        if contexto.space_data is not None and contexto.space_data.type == "VIEW_3D":
             contexto.space_data.region_3d.view_perspective = "CAMERA"
         return {"FINISHED"}
 
