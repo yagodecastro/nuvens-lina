@@ -75,10 +75,12 @@ def _assinatura(origem: bpy.types.SpaceView3D, motor: str) -> tuple:
 
 
 def _copiar_shading(origem: bpy.types.SpaceView3D, destino: bpy.types.SpaceView3D, motor: str) -> None:
-    for nome in _propriedades_do_shading(origem.shading):
-        if nome != "type":
-            setattr(destino.shading, nome, getattr(origem.shading, nome))
+    """O tipo e a luz vêm antes: as luzes de estúdio que se podem escolher dependem dos dois."""
     destino.shading.type = shading_seguido(origem, motor)
+    destino.shading.light = origem.shading.light
+    for nome in _propriedades_do_shading(origem.shading):
+        if nome not in {"type", "light"}:
+            setattr(destino.shading, nome, getattr(origem.shading, nome))
 
 
 def tela_da_fita(cena: bpy.types.Scene) -> bpy.types.Image:
