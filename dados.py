@@ -22,6 +22,8 @@ class Visor:
     nome_do_olhar: str
     nome_da_imagem: str
     escala: float
+    motores: tuple[tuple[str, str, str], ...]
+    motor_da_cena: str
     campo_padrao: float
     campo_minimo: float
     campo_maximo: float
@@ -172,8 +174,12 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
     campo = [float(c) for c in v["campo_graus"]]
     if len(campo) != 3 or not campo[1] <= campo[0] <= campo[2]:
         raise ValueError(f"visor.campo_graus precisa de (padrão, mínimo, máximo), com o padrão entre os dois; veio {campo}")
+    motores = tuple((str(m[0]), str(m[1]), str(m[2])) for m in v["motores"])
+    if str(v["motor_da_cena"]) not in (m[0] for m in motores):
+        raise ValueError(f"visor.motor_da_cena ({v['motor_da_cena']}) precisa estar em visor.motores")
     return Visor(str(v["propriedade_da_sala"]), str(v["propriedade_da_superficie"]), str(v["superficie_do_piso"]),
                  str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), float(v["escala"]),
+                 motores, str(v["motor_da_cena"]),
                  campo[0], campo[1], campo[2], float(v["inclinacao_maxima_graus"]), float(v["inclinacao_do_piso_graus"]),
                  float(v["atraso_s"]), float(v["graus_por_pixel"]),
                  float(v["graus_por_passo_da_roda"]), str(v["marca_da_janela"]), float(v["intervalo_da_janela_s"]),

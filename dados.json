@@ -13,6 +13,24 @@
   "nome_do_olhar": "Olhar do ponto de vista",
   "nome_da_imagem": "Visor da sala",
   "escala": 0.25,
+  "motores": [
+   [
+    "BLENDER_EEVEE",
+    "Eevee",
+    "Renderiza o visor com o Eevee, rápido, em vez do motor da cena"
+   ],
+   [
+    "CYCLES",
+    "Cycles",
+    "Renderiza o visor com o Cycles, com as amostras da cena, lento"
+   ],
+   [
+    "CENA",
+    "O da cena",
+    "Renderiza o visor com o motor escolhido em Render Properties"
+   ]
+  ],
+  "motor_da_cena": "CENA",
   "campo_graus": [
    70.0,
    20.0,

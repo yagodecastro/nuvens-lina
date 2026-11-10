@@ -160,12 +160,14 @@ def atualizar(cena: bpy.types.Scene) -> bpy.types.Image:
     altura_do_piso = round(lugares[VISOR.superficie_do_piso][3] * escala)
 
     render = cena.render
-    antes = (cena.camera, render.resolution_x, render.resolution_y, render.resolution_percentage,
+    antes = (cena.camera, render.engine, render.resolution_x, render.resolution_y, render.resolution_percentage,
              render.pixel_aspect_x, render.pixel_aspect_y, render.filepath, render.image_settings.file_format)
     quadro = np.zeros((altura_da_fita + altura_do_piso, largura, 4), np.float32)
     quadro[..., 3] = 1.0
     try:
         render.image_settings.file_format = "PNG"
+        if cena.visor_da_sala.motor != VISOR.motor_da_cena:
+            render.engine = cena.visor_da_sala.motor
         with tempfile.TemporaryDirectory(prefix="visor-da-sala-") as pasta, marcadores.soltos_da_camera(cena.timeline_markers):
             for camera in cameras:
                 _, _, w, h = lugares[camera[VISOR.propriedade_da_superficie]]
@@ -175,7 +177,7 @@ def atualizar(cena: bpy.types.Scene) -> bpy.types.Image:
                 fim = min(largura, x + largura_da_imagem)
                 quadro[y:y + altura, x:fim] = imagem[:, :fim - x]
     finally:
-        (cena.camera, render.resolution_x, render.resolution_y, render.resolution_percentage,
+        (cena.camera, render.engine, render.resolution_x, render.resolution_y, render.resolution_percentage,
          render.pixel_aspect_x, render.pixel_aspect_y, render.filepath, render.image_settings.file_format) = antes
 
     imagem = bpy.data.images.get(VISOR.nome_da_imagem)
@@ -371,6 +373,8 @@ def mostrar(contexto: bpy.types.Context, imagem: bpy.types.Image) -> None:
 class VisorDaSala(bpy.types.PropertyGroup):
     escala: bpy.props.FloatProperty(name="Escala", description="Fração da resolução da sala em que o visor renderiza",
                                     default=VISOR.escala, min=0.05, max=1.0)
+    motor: bpy.props.EnumProperty(name="Motor", description="Com que motor o visor renderiza; a cena não muda",
+                                  items=VISOR.motores, default=VISOR.motores[0][0])
     acompanhar: bpy.props.BoolProperty(name="Acompanhar o quadro",
                                        description="Atualiza o visor quando o quadro muda (fora da reprodução)")
     sala: bpy.props.PointerProperty(name="Sala do visor", type=bpy.types.Object,
@@ -650,6 +654,7 @@ class SALA_PT_visor(bpy.types.Panel):
         if len(salas(contexto.scene)) > 1:
             layout.prop(visor, "sala")
         layout.prop(visor, "escala")
+        layout.prop(visor, "motor")
         layout.prop(visor, "acompanhar")
         _opcoes_da_fita(layout, visor)
         linha = layout.row(align=True)
