@@ -9,7 +9,8 @@ dados.json.
 
 O olho do público não é um objeto: é o lugar, o giro, a inclinação e o campo de visão guardados na cena (`visor_da_sala`),
 a partir do ponto de vista da sala, e a vista da janela do visor é posta nele como uma 3D View qualquer.
-Na barra lateral da 3D View (N), aba "Sala", painel "Visor da sala": abrir a janela do visor, o shading dela e o olho.
+Na barra lateral da 3D View (N), aba "Sala", painel "Visor da sala": abrir a janela do visor e o olho. O shading do visor é
+o da sala simulada, no cabeçalho dela, como em qualquer 3D View.
 O botão "Visor da sala", no cabeçalho da 3D View, abre a janela do visor: em cima, a vista do olho, no formato da janela;
 embaixo, a fita. A vista do olho é a sala simulada: a cena fica escondida, e cada
 superfície mostra o pedaço dela na fita (marcas.py), como o público verá a projeção. Nela, arrastar com o botão do meio
@@ -205,11 +206,6 @@ def _pedir_desenho(_grupo: "VisorDaSala", _contexto: bpy.types.Context) -> None:
     ao_vivo.pedir()
 
 
-def _shadings(grupo: "VisorDaSala", contexto: bpy.types.Context | None) -> list[tuple[str, str, str, str, int]]:
-    from . import ao_vivo
-    return ao_vivo.shadings(grupo, contexto)
-
-
 # O Blender só guarda a lista de um EnumProperty dinâmico enquanto o Python a referencia.
 _paredes_para_escolher: list[tuple[str, str, str]] = []
 
@@ -303,22 +299,19 @@ def _encaixar_imagem(janela: bpy.types.Window, area: bpy.types.Area) -> None:
     """A fita inteira à vista, ocupando `fracao_da_area_na_fita` da área. Roda depois de a janela ser desenhada, quando a
     área já tem tamanho, e de novo quando ela muda de tamanho."""
     regiao = next(r for r in area.regions if r.type == "WINDOW")
+    imagem = area.spaces.active.image
+    if imagem is None or 0 in imagem.size:
+        return
+    # As letras ficam acima das paredes, fora da imagem: a altura delas sobra em cima e embaixo, para a fita ficar no meio.
+    letras = VISOR.letras_acima_do_topo_px + VISOR.tamanho_das_letras_px
+    zoom = min(regiao.width * VISOR.fracao_da_area_na_fita / imagem.size[0],
+               (regiao.height * VISOR.fracao_da_area_na_fita - 2 * letras) / imagem.size[1])
     with bpy.context.temp_override(window=janela, area=area, region=regiao):
         bpy.ops.image.view_all(fit_view=True)
-        bpy.ops.image.view_zoom(factor=VISOR.fracao_da_area_na_fita)
-    return None
-
-
-def _valor_do_shading(tipo: str) -> int:
-    """Um EnumProperty de lista dinâmica tem o padrão pelo número do item, que é o do Blender."""
-    return bpy.types.View3DShading.bl_rna.properties["type"].enum_items[tipo].value
+        bpy.ops.image.view_zoom_ratio(ratio=zoom)
 
 
 class VisorDaSala(bpy.types.PropertyGroup):
-    shading: bpy.props.EnumProperty(name="Shading do visor",
-                                    description="Como o visor desenha as superfícies, como o Viewport Shading da 3D View",
-                                    items=_shadings, default=_valor_do_shading(VISOR.shading_de_partida),
-                                    update=_pedir_desenho)
     escala: bpy.props.FloatProperty(name="Escala", description="Fração da resolução da sala em que o visor desenha",
                                     default=VISOR.escala, min=0.05, max=1.0, update=_pedir_desenho)
     sala: bpy.props.PointerProperty(name="Sala do visor", type=bpy.types.Object,
@@ -474,7 +467,9 @@ class SALA_OT_girar_o_olho(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
 
-def _botao_no_cabecalho(menu: bpy.types.Header, _contexto: bpy.types.Context) -> None:
+def _botao_no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
+    if contexto.screen is not None and contexto.screen.get(VISOR.marca_da_janela):
+        return
     menu.layout.operator(SALA_OT_abrir_visor.bl_idname, text=VISOR.rotulo_no_cabecalho, icon="WINDOW")
 
 
@@ -529,12 +524,6 @@ class SALA_OT_olho_no_centro(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _como_o_visor_desenha(layout: bpy.types.UILayout, visor: "VisorDaSala") -> None:
-    caixa = layout.box()
-    caixa.label(text="Shading do visor")
-    caixa.row().prop(visor, "shading", expand=True)
-
-
 class SALA_PT_visor(bpy.types.Panel):
     bl_label = "Visor da sala"
     bl_space_type = "VIEW_3D"
@@ -547,7 +536,6 @@ class SALA_PT_visor(bpy.types.Panel):
         if len(salas(contexto.scene)) > 1:
             layout.prop(visor, "sala")
         layout.operator(SALA_OT_abrir_visor.bl_idname, icon="WINDOW")
-        _como_o_visor_desenha(layout, visor)
         layout.prop(visor, "escala")
         _opcoes_da_fita(layout, visor)
         try:
