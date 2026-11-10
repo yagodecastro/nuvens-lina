@@ -21,8 +21,8 @@ class Visor:
     ponto_de_vista: str
     nome_do_olhar: str
     nome_da_imagem: str
+    nome_do_render: str
     escala: float
-    motores: tuple[tuple[str, str, str], ...]
     campo_padrao: float
     campo_minimo: float
     campo_maximo: float
@@ -44,6 +44,7 @@ class Visor:
     espessura_das_divisorias_px: float
     primeira_parede_da_fita: str
     fracao_da_area_na_fita: float
+    fracao_da_faixa_de_desenho: float
     cor_da_porta: tuple[float, float, float, float]
     espessura_da_porta_px: float
     passo_do_olho_m: float
@@ -173,17 +174,17 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
     campo = [float(c) for c in v["campo_graus"]]
     if len(campo) != 3 or not campo[1] <= campo[0] <= campo[2]:
         raise ValueError(f"visor.campo_graus precisa de (padrão, mínimo, máximo), com o padrão entre os dois; veio {campo}")
-    motores = tuple((str(m[0]), str(m[1]), str(m[2])) for m in v["motores"])
     return Visor(str(v["propriedade_da_sala"]), str(v["propriedade_da_superficie"]), str(v["superficie_do_piso"]),
-                 str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), float(v["escala"]),
-                 motores,
+                 str(v["ponto_de_vista"]), str(v["nome_do_olhar"]), str(v["nome_da_imagem"]), str(v["nome_do_render"]),
+                 float(v["escala"]),
                  campo[0], campo[1], campo[2], float(v["inclinacao_maxima_graus"]), float(v["inclinacao_do_piso_graus"]),
                  float(v["atraso_s"]), float(v["graus_por_pixel"]),
                  float(v["graus_por_passo_da_roda"]), str(v["marca_da_janela"]), float(v["intervalo_da_janela_s"]),
                  str(v["prefixo_da_superficie"]), _rgba(v["cor_das_arestas"]), float(v["espessura_das_arestas_px"]),
                  _rgba(v["cor_das_letras"]), int(v["tamanho_das_letras_px"]), float(v["letras_acima_do_topo_px"]),
                  _rgba(v["cor_do_teto"]), _rgba(v["cor_das_divisorias"]), float(v["espessura_das_divisorias_px"]),
-                 str(v["primeira_parede_da_fita"]), float(v["fracao_da_area_na_fita"]), _rgba(v["cor_da_porta"]),
+                 str(v["primeira_parede_da_fita"]), float(v["fracao_da_area_na_fita"]),
+                 float(v["fracao_da_faixa_de_desenho"]), _rgba(v["cor_da_porta"]),
                  float(v["espessura_da_porta_px"]), float(v["passo_do_olho_m"]), bool(v["inverter_arrasto"]),
                  float(v["margem_das_paredes_m"]), _rgb(v["cor_fora_da_sala"]), str(v["rotulo_no_cabecalho"]))
 

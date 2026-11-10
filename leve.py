@@ -1,5 +1,6 @@
 """Pontos na janela: a janela 3D desenha só uma parte dos pontos das nuvens, para navegar e tocar a animação mais rápido; o
-render (F12, render.py) e o visor da sala não mudam: lá vale só a entrada `Pontos no render (%)` de cada peça.
+render (F12, render.py e Renderizar a fita, do visor) não muda: lá vale só a entrada `Pontos no render (%)` de cada peça.
+O visor ao vivo, desenhado como a 3D View, mostra os mesmos pontos que ela.
 
 Os controles, com nomes, limites e valores de partida no dados.json (`modo_leve`), ficam na aba Sala e num menu ao lado do
 controle geral, no cabeçalho da 3D View:

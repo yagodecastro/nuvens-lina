@@ -12,19 +12,8 @@
   "ponto_de_vista": "Ponto de vista",
   "nome_do_olhar": "Olhar do ponto de vista",
   "nome_da_imagem": "Visor da sala",
+  "nome_do_render": "Visor da sala (render)",
   "escala": 0.25,
-  "motores": [
-   [
-    "BLENDER_EEVEE",
-    "Eevee",
-    "Renderiza o visor com o Eevee: a fita sai em segundos"
-   ],
-   [
-    "CYCLES",
-    "Cycles",
-    "Renderiza o visor com o Cycles, com as amostras da cena: mais fiel ao render final e bem mais lento"
-   ]
-  ],
   "campo_graus": [
    70.0,
    20.0,
@@ -68,6 +57,7 @@
   "espessura_das_divisorias_px": 1.5,
   "primeira_parede_da_fita": "Parede D",
   "fracao_da_area_na_fita": 0.92,
+  "fracao_da_faixa_de_desenho": 0.02,
   "cor_da_porta": [
    1.0,
    0.75,
