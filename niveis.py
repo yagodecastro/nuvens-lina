@@ -9,7 +9,8 @@ A tabela dos nós fica na própria malha, na propriedade `PROPRIEDADE` (um dicio
 propriedade de ID). Sem bpy, para os testes rodarem fora do Blender.
 
 Contrato entre as frentes do Modo leve: as assinaturas e o formato abaixo são fixos; o corpo das funções é da frente dos
-níveis. O tipo da posição compacta (16 bits por eixo, relativa à caixa do nó) só fecha depois do teste de 16 bits no Metal.
+níveis. Na placa, a posição compacta vai em 4 componentes de 16 bits (o 4º livre): o Metal não aceita atributo de 3
+componentes de 16 bits (cai com passo ímpar ou chega zerado ao shader). `compactar` devolve os 3 eixos; quem envia completa o 4º.
 """
 from dataclasses import dataclass
 
