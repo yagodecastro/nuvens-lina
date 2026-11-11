@@ -27,7 +27,8 @@ from . import campo_de_visao, efeitos_na_placa, placa_dados
 
 PLACA = placa_dados.placa()
 
-# Propriedades do Window Manager que o Modo leve registra (modo_leve.py) e o desenho lê a cada pedido.
+# Propriedades do Window Manager que o Modo leve registra (modo_leve.py) e o desenho e a seleção leem a cada pedido.
+PROPRIEDADE_DO_BOTAO = "modo_leve"
 PROPRIEDADE_DO_TETO = "modo_leve_teto_de_pontos"
 PROPRIEDADE_DA_ESCALA = "modo_leve_escala_do_ponto"
 PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
@@ -42,6 +43,7 @@ class Vista:
     largura_px: int
     altura_px: int
     planos_de_recorte: tuple[tuple[float, float, float, float], ...]   # os do Alt+B, no mundo; vazio sem recorte
+    com_contorno: bool = False      # só a 3D View: a peça selecionada ganha contorno (o visor e a seleção não)
 
 
 @dataclass
@@ -100,8 +102,8 @@ struct Parametros {{
   vec4 minimo;       // xyz: canto da caixa da peça (malha); w: raio do ponto no mundo
   vec4 tamanho;      // xyz: tamanho da caixa; w: altura da região em pixels
   vec4 geral;        // x: 1 na seleção; y: número de luzes; z: ponto mínimo em px; w: ponto máximo em px
-  vec4 extra;        // x: número de planos de recorte; y: 1 com luz da cena
-  vec4 numero;       // a cor do número da peça, na seleção
+  vec4 extra;        // x: número de planos de recorte; y: 1 com luz da cena; z: 1 no contorno; w: quanto o ponto cresce no contorno
+  vec4 numero;       // a cor do número da peça, na seleção; a cor do contorno, no contorno
   vec4 ambiente;     // rgb: o céu, linear
   vec4 cima;         // xyz: o zênite, nas coordenadas da vista
   vec4 luzes[{2 * PLACA.luzes_maximas}];   // por luz: [xyz posição ou direção na vista, w 1 se é sol], [rgb cor vezes força]
@@ -133,6 +135,9 @@ void main()
   float w = max(clip.w, 1e-4);
   float escala_px = parametros.projecao[1][1] * parametros.tamanho.w;
   float diametro = clamp(parametros.minimo.w * escala_px / w, parametros.geral.z, parametros.geral.w);
+  if (parametros.extra.z > 0.5) {{
+    diametro = min(diametro * parametros.extra.w, parametros.geral.w);
+  }}
   centro_v = v.xyz;
   raio_v = diametro * w / escala_px;
   cor_v = c;
@@ -163,6 +168,9 @@ void main()
   }}
   vec3 normal = vec3(d, sqrt(1.0 - r2));
   vec3 ponto = centro_v + normal * raio_v;
+  if (parametros.extra.z > 0.5) {{
+    ponto.z -= raio_v;   // o contorno fica atrás da peça: a frente dele é o centro do ponto
+  }}
   vec4 na_tela = parametros.projecao * vec4(ponto, 1.0);
   gl_FragDepth = (na_tela.z / na_tela.w) * 0.5 + 0.5;
   if (parametros.geral.x > 0.5) {{
@@ -362,17 +370,17 @@ def _luz_e_ceu(matriz_da_vista: Matrix) -> tuple[list[Luz], np.ndarray]:
 
 
 def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: float, selecao: bool, numero: int,
-                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool) -> np.ndarray:
+                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool, contorno: bool = False) -> np.ndarray:
     v = np.zeros(_FLOATS_DOS_PARAMETROS, np.float32)
     v[_VISTA:_VISTA + 16] = np.asarray(vista.matriz_da_vista, np.float32).T.ravel()
     v[_PROJECAO:_PROJECAO + 16] = np.asarray(vista.matriz_de_projecao, np.float32).T.ravel()
     v[_MODELO:_MODELO + 16] = np.asarray(modelo, np.float32).T.ravel()
     v[_MINIMO:_MINIMO + 4] = (*caixa.minimo, raio_do_ponto)
     v[_TAMANHO:_TAMANHO + 4] = (*(caixa.maximo - caixa.minimo), vista.altura_px)
-    v[_GERAL:_GERAL + 4] = (1.0 if selecao else 0.0, len(luzes), PLACA.ponto_minimo_px, PLACA.ponto_maximo_px)
+    v[_GERAL:_GERAL + 4] = (1.0 if selecao or contorno else 0.0, len(luzes), PLACA.ponto_minimo_px, PLACA.ponto_maximo_px)
     planos = vista.planos_de_recorte[:PLACA.planos_maximos]
-    v[_EXTRA:_EXTRA + 4] = (len(planos), 1.0 if com_luz else 0.0, 0.0, 0.0)
-    v[_NUMERO:_NUMERO + 4] = campo_de_visao.numero_em_cor(numero) if selecao else (0.0, 0.0, 0.0, 0.0)
+    v[_EXTRA:_EXTRA + 4] = (len(planos), 1.0 if com_luz else 0.0, 1.0 if contorno else 0.0, PLACA.contorno.escala_do_ponto)
+    v[_NUMERO:_NUMERO + 4] = PLACA.contorno.cor if contorno else campo_de_visao.numero_em_cor(numero) if selecao else (0.0, 0.0, 0.0, 0.0)
     v[_AMBIENTE:_AMBIENTE + 4] = (*ambiente, 0.0)
     v[_CIMA:_CIMA + 4] = (*(vista.matriz_da_vista.to_3x3() @ ZENITE), 0.0)
     for i, (onde, cor) in enumerate(luzes):
@@ -429,9 +437,14 @@ def _desenhar(vista: Vista, selecao: bool) -> None:
     gpu.state.program_point_size_set(True)
     try:
         _E.shader.bind()
-        for (numero, entrada, c, modelo), n in zip(a_desenhar, quantos, strict=True):
+        passadas = [(item, n, False) for item, n in zip(a_desenhar, quantos, strict=True)]
+        if vista.com_contorno and not selecao:
+            # O contorno da peça selecionada vai antes: pontos maiores, atrás dos da peça, na cor do contorno.
+            passadas = [(item, n, True) for item, n in zip(a_desenhar, quantos, strict=True)
+                        if item[1].objeto.select_get()] + passadas
+        for (numero, entrada, c, modelo), n, contorno in passadas:
             raio = entrada.tamanho_cm / 200 * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
-            parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz)
+            parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz, contorno)
             _E.shader.uniform_block("parametros", _ubo_do_anel("parametros", parametros))
             _E.shader.uniform_block("efeitos", _ubo_do_anel("efeitos", _valores_dos_efeitos(entrada.objeto)))
             _E.proximo_do_anel += 1
