@@ -2,9 +2,9 @@
 render (F12, render.py e Renderizar a fita, do visor) não muda: lá vale só a entrada `Pontos no render (%)` de cada peça.
 O visor ao vivo, desenhado como a 3D View, mostra os mesmos pontos que ela.
 
-Os controles, com nomes, limites e valores de partida no dados.json (`modo_leve`), ficam na aba Sala e num menu ao lado do
-controle geral, no cabeçalho da 3D View:
-- Pontos na janela (%): a parte geral, em tudo; em 100%, sem redução.
+Os controles, com nomes, limites e valores de partida no dados.json (`modo_leve`), ficam na aba Sala e no menu ao lado do
+botão Modo leve (`modo_leve.py`), no cabeçalho da 3D View:
+- Pontos na janela (%): a parte geral, em tudo (também nas peças que o Modo leve desenha pela placa); em 100%, sem redução.
 - Raio do foco (m): dentro dessa distância do foco, a janela não tira pontos; 0 desliga o foco.
 - Pontos fora do foco (%): além do raio, a parte desce, suave, numa faixa de `faixa_de_transicao_m`, até esse valor, que
   nunca passa dos Pontos na janela; em 0, só o foco aparece.
@@ -35,7 +35,7 @@ CONTROLES = {"pontos_na_janela": LEVE.pontos, "raio_do_foco_m": LEVE.raio_do_foc
              "pontos_fora_do_foco": LEVE.pontos_fora_do_foco}
 
 
-def _redesenhar() -> None:
+def redesenhar() -> None:
     for janela in bpy.context.window_manager.windows:
         for area in janela.screen.areas:
             if area.type == "VIEW_3D":
@@ -120,7 +120,7 @@ def gravar_nas_cenas(v: dict[str, float | list[float]]) -> None:
 
 def aplicar() -> None:
     gravar_nas_cenas(valores(bpy.context.window_manager))
-    _redesenhar()
+    redesenhar()
 
 
 def _seguir_o_foco() -> float:
@@ -174,7 +174,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     aplicar()
 
 
-def _desenhar_controles(layout: bpy.types.UILayout, contexto: bpy.types.Context) -> None:
+def desenhar_controles(layout: bpy.types.UILayout, contexto: bpy.types.Context) -> None:
     gerenciador = contexto.window_manager
     layout.prop(gerenciador, "pontos_na_janela", slider=True)
     layout.prop(gerenciador, "raio_do_foco_m")
@@ -191,35 +191,19 @@ def _desenhar_controles(layout: bpy.types.UILayout, contexto: bpy.types.Context)
         layout.label(text="As peças desta cena são de antes do foco", icon="INFO")
 
 
-def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
-    linha = menu.layout.row(align=True)
-    linha.ui_units_x = LEVE.largura_no_cabecalho
-    linha.prop(contexto.window_manager, "pontos_na_janela", text=LEVE.rotulo_no_cabecalho, slider=True)
-    menu.layout.popover(panel=SALA_PT_pontos_na_janela_menu.__name__, text="")
-
-
 class SALA_PT_pontos_na_janela(bpy.types.Panel):
     bl_label = "Pontos na janela"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Sala"
+    bl_order = 1
 
     def draw(self, contexto: bpy.types.Context) -> None:
-        _desenhar_controles(self.layout, contexto)
-
-
-class SALA_PT_pontos_na_janela_menu(bpy.types.Panel):
-    """O mesmo painel, aberto pela seta ao lado do controle no cabeçalho."""
-    bl_label = "Pontos na janela"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "HEADER"
-
-    def draw(self, contexto: bpy.types.Context) -> None:
-        _desenhar_controles(self.layout, contexto)
+        desenhar_controles(self.layout, contexto)
 
 
 UNIDADES = {"pontos_na_janela": "PERCENTAGE", "pontos_fora_do_foco": "PERCENTAGE", "raio_do_foco_m": "NONE"}
-CLASSES = (SALA_PT_pontos_na_janela, SALA_PT_pontos_na_janela_menu)
+CLASSES = (SALA_PT_pontos_na_janela,)
 HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar),
             (bpy.app.handlers.load_post, _ao_abrir))
 
@@ -234,7 +218,6 @@ def register() -> None:
     bpy.types.WindowManager.travar_foco = bpy.props.BoolProperty(
         name=LEVE.nome_da_trava, default=False, update=_ao_mudar,
         description=LEVE.descricao_da_trava)
-    bpy.types.VIEW3D_HT_header.append(_no_cabecalho)
     for lista, funcao in HANDLERS:
         lista.append(funcao)
     bpy.app.timers.register(_seguir_o_foco, first_interval=LEVE.intervalo_do_foco_s, persistent=True)
@@ -246,7 +229,6 @@ def unregister() -> None:
     for lista, funcao in HANDLERS:
         lista.remove(funcao)
     gravar_nas_cenas({})
-    bpy.types.VIEW3D_HT_header.remove(_no_cabecalho)
     del bpy.types.WindowManager.travar_foco
     for nome in CONTROLES:
         delattr(bpy.types.WindowManager, nome)

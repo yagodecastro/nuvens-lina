@@ -6,12 +6,13 @@
 - renderizar: o que sai pelo motor da cena e cria coisas no arquivo: Renderizar a fita e as câmeras da cena.
 - marcas: as arestas da sala, a letra de cada parede e o teto, desenhados por cima da vista do olho do visor.
 - leve: os Pontos na janela, que desenham só uma parte dos pontos das nuvens na janela 3D, sem mudar o render.
+- modo_leve: o botão Modo leve, que desenha as nuvens sem efeito direto pela placa (desenho_na_placa) e reúne os Pontos na janela.
 
 Uma parte nova (por exemplo a trava das tomadas no Gitea) entra como outro módulo nesta lista.
 """
-from . import ao_soltar, ao_vivo, leve, marcas, renderizar, visor
+from . import ao_soltar, ao_vivo, leve, marcas, modo_leve, renderizar, visor
 
-PARTES = (ao_soltar, visor, ao_vivo, renderizar, marcas, leve)
+PARTES = (ao_soltar, visor, ao_vivo, renderizar, marcas, leve, modo_leve)
 
 
 def register() -> None:
