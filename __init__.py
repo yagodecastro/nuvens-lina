@@ -26,6 +26,7 @@ PARTES = (ao_soltar, visor, ao_vivo, renderizar, marcas, leve, modo_leve, seleca
 
 
 def register() -> None:
+    modo_leve.registrar_o_painel_da_aba()   # primeiro painel da aba Sala: entre os de mesma ordem vale o registro
     for parte in PARTES:
         parte.register()
 

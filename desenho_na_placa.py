@@ -43,7 +43,6 @@ class Vista:
     largura_px: int
     altura_px: int
     planos_de_recorte: tuple[tuple[float, float, float, float], ...]   # os do Alt+B, no mundo; vazio sem recorte
-    com_contorno: bool = False      # só a 3D View: a peça selecionada ganha contorno (o visor e a seleção não)
 
 
 @dataclass
@@ -83,6 +82,9 @@ class _Estado:
     aneis: dict[str, list[gpu.types.GPUUniformBuf]] = field(default_factory=lambda: {"parametros": [], "efeitos": []})
     proximo_do_anel: int = 0
     bytes_na_placa: int = 0
+    mascara: gpu.types.GPUOffScreen | None = None       # a silhueta das peças selecionadas, do tamanho da região
+    sombreador_do_contorno: gpu.types.GPUShader | None = None
+    quadro_do_contorno: gpu.types.GPUBatch | None = None
 
 
 _E = _Estado()
@@ -169,9 +171,6 @@ void main()
   }}
   vec3 normal = vec3(d, sqrt(1.0 - r2));
   vec3 ponto = centro_v + normal * raio_v;
-  if (parametros.extra.z > 0.5) {{
-    ponto.z -= raio_v;   // o contorno fica atrás da peça: a frente dele é o centro do ponto
-  }}
   vec4 na_tela = parametros.projecao * vec4(ponto, 1.0);
   gl_FragDepth = (na_tela.z / na_tela.w) * 0.5 + 0.5;
   if (parametros.geral.x > 0.5) {{
@@ -274,6 +273,11 @@ def liberar_tudo() -> None:
     _E.aneis = {"parametros": [], "efeitos": []}
     _E.proximo_do_anel = 0
     _E.bytes_na_placa = 0
+    if _E.mascara is not None:
+        _E.mascara.free()
+    _E.mascara = None
+    _E.sombreador_do_contorno = None
+    _E.quadro_do_contorno = None
 
 
 def carregar(nome: str, objeto: bpy.types.Object) -> Carregada:
@@ -405,7 +409,7 @@ def pecas_na_placa() -> list[str]:
     return [e.nome for e in _E.entradas if e.visivel and e.nome in _E.carregadas]
 
 
-def _desenhar(vista: Vista, selecao: bool) -> None:
+def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     pecas = [(e, _E.carregadas[e.nome]) for e in _E.entradas if e.visivel and e.nome in _E.carregadas]
     if not pecas or _E.shader is None:
         return
@@ -421,7 +425,9 @@ def _desenhar(vista: Vista, selecao: bool) -> None:
 
     a_desenhar: list[tuple[int, Entrada, Carregada, Matrix]] = []
     for numero, (entrada, c) in enumerate(pecas, start=1):
-        if entrada.so_na_selecao and not selecao:
+        if entrada.so_na_selecao and not selecao and not silhueta:
+            continue
+        if silhueta and not entrada.objeto.select_get():
             continue
         modelo = entrada.objeto.matrix_world
         cantos = campo_de_visao.cantos_da_caixa(c.minimo, c.maximo, np.asarray(modelo))
@@ -435,17 +441,13 @@ def _desenhar(vista: Vista, selecao: bool) -> None:
     luzes, ambiente = _luz_e_ceu(vista.matriz_da_vista) if com_luz else ([], np.zeros(3))
 
     estado = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
-    gpu.state.depth_test_set("LESS_EQUAL")
+    gpu.state.depth_test_set("NONE" if silhueta else "LESS_EQUAL")
     gpu.state.depth_mask_set(True)
     gpu.state.blend_set("NONE")
     gpu.state.program_point_size_set(True)
     try:
         _E.shader.bind()
-        passadas = [(item, n, False) for item, n in zip(a_desenhar, quantos, strict=True)]
-        if vista.com_contorno and not selecao:
-            # O contorno da peça selecionada vai antes: pontos maiores, atrás dos da peça, na cor do contorno.
-            passadas = [(item, n, True) for item, n in zip(a_desenhar, quantos, strict=True)
-                        if item[1].objeto.select_get()] + passadas
+        passadas = [(item, n, silhueta) for item, n in zip(a_desenhar, quantos, strict=True)]
         for (numero, entrada, c, modelo), n, contorno in passadas:
             raio = entrada.tamanho_cm / 200 * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
             parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz, contorno)
@@ -463,6 +465,107 @@ def _desenhar(vista: Vista, selecao: bool) -> None:
 def desenhar(vista: Vista) -> None:
     """Desenha as peças na placa, com cor, luz e profundidade, no que estiver ligado."""
     _desenhar(vista, selecao=False)
+
+
+def tem_selecionada() -> bool:
+    return any(e.visivel and e.nome in _E.carregadas and e.objeto.select_get() for e in _E.entradas)
+
+
+# O contorno: as peças selecionadas, com o ponto maior (`contorno.escala_do_ponto`, que fecha os vãos entre eles), vão numa
+# textura fora da tela; um quadro cobrindo a região desenha a cor do contorno nos pixels fora da silhueta e até
+# `contorno.raio_px` dela. Pixel que tem silhueta por perto em todas as oito direções, dentro de `contorno.vao_px`, é um vão
+# entre pontos e não leva contorno: sobra a borda. Os pontos da peça não são tapados.
+_GLSL_DO_CONTORNO = f"""
+float tem(vec2 deslocamento)
+{{
+  return texture(mascara, uv_f + deslocamento * texel).a;
+}}
+
+void main()
+{{
+  if (tem(vec2(0.0)) > 0.5) {{
+    discard;
+  }}
+  float perto = 0.0;
+  for (int y = -{PLACA.contorno.raio_px}; y <= {PLACA.contorno.raio_px}; y++) {{
+    for (int x = -{PLACA.contorno.raio_px}; x <= {PLACA.contorno.raio_px}; x++) {{
+      if (x * x + y * y <= {PLACA.contorno.raio_px * PLACA.contorno.raio_px}) {{
+        perto = max(perto, tem(vec2(float(x), float(y))));
+      }}
+    }}
+  }}
+  if (perto < 0.5) {{
+    discard;
+  }}
+  bool aberto = false;
+  for (int d = 0; d < 8; d++) {{
+    float angulo = float(d) * 0.7853982;
+    vec2 passo = vec2(cos(angulo), sin(angulo));
+    float achou = 0.0;
+    for (int i = 1; i <= {PLACA.contorno.vao_px}; i++) {{
+      achou = max(achou, tem(passo * float(i)));
+    }}
+    if (achou < 0.5) {{
+      aberto = true;
+    }}
+  }}
+  if (!aberto) {{
+    discard;
+  }}
+  saida = cor_do_contorno;
+}}
+"""
+
+
+def _criar_o_sombreador_do_contorno() -> gpu.types.GPUShader:
+    interface = gpu.types.GPUStageInterfaceInfo("modo_leve_contorno_iface")
+    interface.smooth("VEC2", "uv_f")
+    info = gpu.types.GPUShaderCreateInfo()
+    info.sampler(0, "FLOAT_2D", "mascara")
+    info.push_constant("VEC2", "texel")
+    info.push_constant("VEC4", "cor_do_contorno")
+    info.vertex_in(0, "VEC2", "pos")
+    info.vertex_out(interface)
+    info.fragment_out(0, "VEC4", "saida")
+    info.vertex_source("void main() { uv_f = pos * 0.5 + 0.5; gl_Position = vec4(pos, 0.0, 1.0); }")
+    info.fragment_source(_GLSL_DO_CONTORNO)
+    return gpu.shader.create_from_info(info)
+
+
+def desenhar_o_contorno(vista: Vista) -> None:
+    """No desenho 2D da 3D View: o contorno das peças selecionadas (as da placa e as que o Geometry Nodes desenha), só na borda."""
+    if _E.shader is None or not tem_selecionada():
+        return
+    largura, altura = vista.largura_px, vista.altura_px
+    if _E.mascara is None or (_E.mascara.width, _E.mascara.height) != (largura, altura):
+        if _E.mascara is not None:
+            _E.mascara.free()
+        _E.mascara = gpu.types.GPUOffScreen(largura, altura, format="RGBA8")
+    if _E.sombreador_do_contorno is None:
+        _E.sombreador_do_contorno = _criar_o_sombreador_do_contorno()
+        _E.quadro_do_contorno = gpu_batch_do_quadro(_E.sombreador_do_contorno)
+    with _E.mascara.bind():
+        quadro = gpu.state.active_framebuffer_get()
+        quadro.clear(color=(0.0, 0.0, 0.0, 0.0), depth=1.0)
+        _desenhar(vista, selecao=False, silhueta=True)
+    estado = (gpu.state.depth_test_get(), gpu.state.blend_get())
+    gpu.state.depth_test_set("NONE")
+    gpu.state.blend_set("NONE")
+    try:
+        sombreador = _E.sombreador_do_contorno
+        sombreador.bind()
+        sombreador.uniform_sampler("mascara", _E.mascara.texture_color)
+        sombreador.uniform_float("texel", (1.0 / largura, 1.0 / altura))
+        sombreador.uniform_float("cor_do_contorno", PLACA.contorno.cor)
+        _E.quadro_do_contorno.draw(sombreador)
+    finally:
+        gpu.state.depth_test_set(estado[0])
+        gpu.state.blend_set(estado[1])
+
+
+def gpu_batch_do_quadro(sombreador: gpu.types.GPUShader) -> gpu.types.GPUBatch:
+    from gpu_extras.batch import batch_for_shader
+    return batch_for_shader(sombreador, "TRI_FAN", {"pos": [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]})
 
 
 def desenhar_para_selecao(vista: Vista) -> None:

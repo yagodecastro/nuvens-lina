@@ -70,6 +70,8 @@ class _Estado:
 
 
 _M = _Estado(pecas={})
+# O "Outline Selected" de cada 3D View, como o artista o deixou, enquanto o complemento o desliga (ver `_contorno_do_blender`).
+_contorno_guardado: dict[int, bool] = {}
 # O Window Manager volta ao padrão quando outro arquivo é aberto; a sessão guarda os valores para devolvê-los.
 _na_sessao: dict[str, object] = {}
 _identificadores: dict[str, dict[str, str]] = {}   # grupo de nós -> nome da entrada -> identificador no modificador
@@ -176,6 +178,26 @@ def _devolver(peca: Peca) -> None:
 def _devolver_tudo() -> None:
     for peca in _M.pecas.values():
         _devolver(peca)
+    _contorno_do_blender(False)
+
+
+def _contorno_do_blender(desligar: bool) -> None:
+    """Enquanto o Geometry Nodes desenha uma peça selecionada, o contorno de seleção do Blender (*Overlay > Outline Selected*)
+    contorna cada ponto dela e a pinta toda de laranja, escondendo a nuvem; o contorno do Modo leve (`desenho_na_placa`) o
+    substitui. Desligado, cada 3D View volta ao valor que o artista tinha."""
+    for janela in bpy.context.window_manager.windows:
+        for area in janela.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            overlay = area.spaces.active.overlay
+            chave = area.spaces.active.as_pointer()
+            if desligar and chave not in _contorno_guardado:
+                _contorno_guardado[chave] = overlay.show_outline_selected
+                overlay.show_outline_selected = False
+            elif not desligar and chave in _contorno_guardado:
+                overlay.show_outline_selected = _contorno_guardado.pop(chave)
+    if not desligar:
+        _contorno_guardado.clear()
 
 
 # ---- a classificação ----
@@ -262,6 +284,7 @@ def _passo() -> None:
             peca = _M.pecas[nome] = Peca(nome, objeto, _modo_de_edicao(objeto))
         peca.objeto = objeto
         _decidir(peca, modificador, escondidas)
+    _contorno_do_blender(any(p.motivo == "selecionada" for p in _M.pecas.values()))
     for nome in [n for n in _M.pecas if n not in vistos]:
         peca = _M.pecas[nome]
         try:
@@ -380,6 +403,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     peças que parecem ter sido aplicadas por nós voltam ao Geometry Nodes; depois recomeça do zero, se o Modo leve estava
     ligado."""
     ligado_antes = bool(_na_sessao.get(PROPRIEDADE_DO_BOTAO))
+    _contorno_guardado.clear()   # as 3D Views do arquivo anterior morreram; o arquivo novo traz o valor salvo
     objetos = _objetos_pelo_nome()
     for peca in _M.pecas.values():
         objeto = objetos.get(peca.nome)
@@ -495,15 +519,17 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
         layout.label(text=PLACA.painel.carregando.format(feitas=len(estados) - carregando, total=len(estados)), icon="TIME")
     motivos = [p.motivo for p in _M.pecas.values()]
     placa, ocultas = motivos.count("placa"), motivos.count("oculta")
-    layout.label(text=PLACA.painel.resumo.format(placa=placa, gn=len(motivos) - placa - ocultas, ocultas=ocultas))
+    contagens = layout.column(align=True)
+    for texto, quantas in ((PLACA.painel.contagem_placa, placa), (PLACA.painel.contagem_gn, len(motivos) - placa - ocultas),
+                           (PLACA.painel.contagem_ocultas, ocultas)):
+        contagens.label(text=texto.format(quantas=quantas))
     if not com_lista:
         return
     no_gn = [(nome, estado) for nome, estado in estados if estado not in (PLACA.motivos["placa"], PLACA.motivos["oculta"])]
     coluna = layout.column(align=True)
     for nome, estado in no_gn[:PLACA.painel.linhas_maximas]:
-        linha = coluna.row()
-        linha.label(text=nome.split(" [")[0], icon="DOT")
-        linha.label(text=estado)
+        coluna.label(text=nome.split(" [")[0], icon="DOT")
+        _texto_em_linhas(coluna, estado)
     if len(no_gn) > PLACA.painel.linhas_maximas:
         coluna.label(text=f"… e mais {len(no_gn) - PLACA.painel.linhas_maximas}")
 
@@ -573,6 +599,18 @@ def _desenhar_o_selo() -> None:
     gpu.state.blend_set("NONE")
 
 
+def _desenhar_o_contorno() -> None:
+    """No desenho 2D de cada 3D View: o contorno das peças selecionadas (da placa e do Geometry Nodes)."""
+    if not _M.ligado:
+        return
+    regiao, dados = bpy.context.region, bpy.context.region_data
+    if regiao is None or dados is None:
+        return
+    recorte = tuple(tuple(p) for p in dados.clip_planes) if dados.use_clip_planes else ()
+    desenho_na_placa.desenhar_o_contorno(desenho_na_placa.Vista(dados.view_matrix.copy(), dados.window_matrix.copy(), regiao.width,
+                                                                regiao.height, recorte))
+
+
 def _desenhar_na_vista() -> None:
     """No desenho de cada 3D View: as peças da placa, com o recorte do Alt+B da vista."""
     if not _M.ligado:
@@ -582,10 +620,16 @@ def _desenhar_na_vista() -> None:
         return
     recorte = tuple(tuple(p) for p in dados.clip_planes) if dados.use_clip_planes else ()
     desenho_na_placa.desenhar(desenho_na_placa.Vista(dados.view_matrix.copy(), dados.window_matrix.copy(), regiao.width,
-                                                     regiao.height, recorte, com_contorno=True))
+                                                     regiao.height, recorte))
 
 
-CLASSES = (SALA_PT_modo_leve, SALA_PT_modo_leve_menu)
+CLASSES = (SALA_PT_modo_leve_menu,)
+
+
+def registrar_o_painel_da_aba() -> None:
+    """O painel da aba Sala é registrado antes dos outros painéis da aba (`__init__.py`): o Blender não ordena por `bl_order`
+    abaixo de zero (um painel com -1 ficou depois dos de 0) e, entre painéis de mesma ordem, vale o registro."""
+    bpy.utils.register_class(SALA_PT_modo_leve)
 
 
 def register() -> None:
@@ -605,6 +649,7 @@ def register() -> None:
         name=PLACA.nome_da_luz, description=PLACA.descricao_da_luz, default=True, update=_ao_mudar_um_controle))
     _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_na_vista, (), "WINDOW", "POST_VIEW")))
     _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_o_selo, (), "WINDOW", "POST_PIXEL")))
+    _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_o_contorno, (), "WINDOW", "POST_PIXEL")))
     bpy.app.handlers.load_post.append(_ao_abrir)
     bpy.types.VIEW3D_HT_header.append(_no_cabecalho)
     selecao_na_placa.ao_mudar_a_selecao = reclassificar
@@ -624,4 +669,5 @@ def unregister() -> None:
         delattr(bpy.types.WindowManager, nome)
     for classe in reversed(CLASSES):
         bpy.utils.unregister_class(classe)
+    bpy.utils.unregister_class(SALA_PT_modo_leve)
     _na_sessao.clear()
