@@ -54,6 +54,7 @@ class Entrada:
     tamanho_cm: float         # o Tamanho do ponto (cm) do modificador
     fracao: float             # o Pontos no render (%) do modificador, de 0 a 1
     visivel: bool = True
+    so_na_selecao: bool = False   # a peça selecionada que o Geometry Nodes desenha: sem desenho, mas com número, para o clique achá-la
 
 
 @dataclass
@@ -398,8 +399,9 @@ def _valores_dos_efeitos(_objeto: bpy.types.Object) -> np.ndarray:
 
 
 def pecas_na_placa() -> list[str]:
-    """Os nomes completos (`name_full`) das peças que o Modo leve desenha agora, na ordem em que `desenhar_para_selecao`
-    as numera."""
+    """Os nomes completos (`name_full`) das peças numeradas por `desenhar_para_selecao`, na ordem dos números. Inclui as
+    entregues só para a seleção (`so_na_selecao`): o Geometry Nodes as desenha, mas o clique precisa achá-las, senão a peça
+    que está atrás delas seria a escolhida."""
     return [e.nome for e in _E.entradas if e.visivel and e.nome in _E.carregadas]
 
 
@@ -419,6 +421,8 @@ def _desenhar(vista: Vista, selecao: bool) -> None:
 
     a_desenhar: list[tuple[int, Entrada, Carregada, Matrix]] = []
     for numero, (entrada, c) in enumerate(pecas, start=1):
+        if entrada.so_na_selecao and not selecao:
+            continue
         modelo = entrada.objeto.matrix_world
         cantos = campo_de_visao.cantos_da_caixa(c.minimo, c.maximo, np.asarray(modelo))
         if campo_de_visao.caixa_fora(planos, cantos):

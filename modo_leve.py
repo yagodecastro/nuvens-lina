@@ -19,7 +19,8 @@ desligado e ligado de novo.
 
 A peça só vinculada selecionada por clique (`selecao_na_placa`) volta ao Geometry Nodes enquanto estiver selecionada: a seleção
 abre o olho dela e a declara em `devolvidas_ao_geometry_nodes()`; aqui ela deixa de ser "mexida à mão" e de ir à placa (motivo
-`selecionada`), e ao perder a seleção volta à placa e o olho fecha de novo. Só este módulo fecha o olho.
+`selecionada`), e ao perder a seleção volta à placa e o olho fecha de novo. Só este módulo fecha o olho. Enquanto o Geometry
+Nodes a desenha, ela segue numerada na textura da seleção (`Entrada.so_na_selecao`), para o clique achá-la e não a peça atrás.
 
 O que muda nas peças é devolvido antes de salvar (`save_pre`) e refeito depois (`save_post`), ao abrir outro arquivo
 (`load_post`, porque o salvamento automático não chama `save_pre` e grava o estado aplicado), ao desligar e ao descarregar o
@@ -272,6 +273,8 @@ def _passo() -> None:
         peca.visivel = False   # fora da camada de vista: o que foi aplicado fica como está
     entradas = [Entrada(p.nome, p.objeto, p.tamanho_cm, p.fracao, p.visivel) for p in _M.pecas.values()
                 if p.destino == "placa" and p.aplicado]
+    entradas += [Entrada(p.nome, p.objeto, p.tamanho_cm, p.fracao, True, so_na_selecao=True) for p in _M.pecas.values()
+                 if p.motivo == "selecionada" and desenho_na_placa.carregada(p.nome, p.objeto)]
     desenho_na_placa.definir_a_cena(entradas, luzes, desenho_na_placa.ambiente_da_cena(bpy.context.scene))
 
 
