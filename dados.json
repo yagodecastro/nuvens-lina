@@ -139,7 +139,8 @@
    "aviso_da_luz": "Iluminação aproximada.",
    "linhas_maximas": 40,
    "largura_do_texto": 30,
-   "carregando": "Carregando peças na placa: {feitas} de {total}"
+   "carregando": "Carregando peças na placa: {feitas} de {total}",
+   "resumo": "Placa: {placa}  Geometry Nodes: {gn}  Ocultas: {ocultas}"
   },
   "motivos": {
    "placa": "placa",
