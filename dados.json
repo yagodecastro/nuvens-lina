@@ -135,10 +135,10 @@
    "cor_do_fundo": [0.75, 0.3, 0.05, 0.9]
   },
   "painel": {
-   "aviso_do_modo": "Modo leve é para navegar; para julgar o visual, desligue. Os pontos ficam como a janela os tem agora, sem níveis.",
-   "aviso_da_luz": "A luz do Modo leve é uma prévia: sem sombra, sem névoa e sem o tratamento de cor do render. Não serve para julgar a iluminação.",
+   "aviso_do_modo": "Somente para navegação.",
+   "aviso_da_luz": "Iluminação aproximada.",
    "linhas_maximas": 40,
-   "largura_do_texto": 44,
+   "largura_do_texto": 30,
    "carregando": "Carregando peças na placa: {feitas} de {total}"
   },
   "motivos": {
