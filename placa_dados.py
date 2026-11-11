@@ -34,6 +34,7 @@ class Painel:
     linhas_maximas: int
     largura_do_texto: int       # em caracteres, para quebrar os avisos
     carregando: str
+    resumo: str                 # {placa}, {gn} e {ocultas}: quantas peças em cada estado
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,7 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         Contorno(_vetor(p["contorno"]["cor"], 4), float(p["contorno"]["escala_do_ponto"])),  # type: ignore[arg-type]
         Selo(str(s["texto"]), int(s["tamanho_px"]), int(s["margem_px"]), int(s["preenchimento_px"]),
              _vetor(s["cor_do_texto"], 4), _vetor(s["cor_do_fundo"], 4)),  # type: ignore[arg-type]
-        Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"])),
+        Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"]), str(e["resumo"])),
         {str(k): str(v) for k, v in p["motivos"].items()})
     if resultado.luzes_maximas < 1 or resultado.planos_maximos < 1 or resultado.ubos_em_anel < 1:
         raise ValueError("modo_leve.placa: luzes_maximas, planos_maximos e ubos_em_anel precisam ser pelo menos 1")

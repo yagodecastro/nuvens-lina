@@ -476,7 +476,8 @@ def _guardar_na_sessao(gerenciador: bpy.types.WindowManager) -> None:
 
 # ---- a interface ----
 
-def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context) -> None:
+def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, com_lista: bool) -> None:
+    """O menu do cabeçalho mostra só o resumo; a aba Sala lista também as peças que ficaram no Geometry Nodes, com o motivo."""
     gerenciador = contexto.window_manager
     layout.prop(gerenciador, PROPRIEDADE_DO_BOTAO, toggle=True, icon="LIGHTPROBE_SPHERE" if _M.ligado else "POINTCLOUD_DATA")
     coluna = layout.column()
@@ -492,13 +493,19 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context) 
     carregando = sum(1 for p in _M.pecas.values() if p.motivo == "carregando" and p.visivel)
     if carregando:
         layout.label(text=PLACA.painel.carregando.format(feitas=len(estados) - carregando, total=len(estados)), icon="TIME")
+    motivos = [p.motivo for p in _M.pecas.values()]
+    placa, ocultas = motivos.count("placa"), motivos.count("oculta")
+    layout.label(text=PLACA.painel.resumo.format(placa=placa, gn=len(motivos) - placa - ocultas, ocultas=ocultas))
+    if not com_lista:
+        return
+    no_gn = [(nome, estado) for nome, estado in estados if estado not in (PLACA.motivos["placa"], PLACA.motivos["oculta"])]
     coluna = layout.column(align=True)
-    for nome, estado in estados[:PLACA.painel.linhas_maximas]:
+    for nome, estado in no_gn[:PLACA.painel.linhas_maximas]:
         linha = coluna.row()
-        linha.label(text=nome.split(" [")[0], icon="CHECKMARK" if estado == PLACA.motivos["placa"] else "DOT")
+        linha.label(text=nome.split(" [")[0], icon="DOT")
         linha.label(text=estado)
-    if len(estados) > PLACA.painel.linhas_maximas:
-        coluna.label(text=f"… e mais {len(estados) - PLACA.painel.linhas_maximas}")
+    if len(no_gn) > PLACA.painel.linhas_maximas:
+        coluna.label(text=f"… e mais {len(no_gn) - PLACA.painel.linhas_maximas}")
 
 
 def _texto_em_linhas(layout: bpy.types.UILayout, texto: str) -> None:
@@ -522,7 +529,7 @@ class SALA_PT_modo_leve(bpy.types.Panel):
     bl_order = 0
 
     def draw(self, contexto: bpy.types.Context) -> None:
-        _desenhar_o_painel(self.layout, contexto)
+        _desenhar_o_painel(self.layout, contexto, com_lista=True)
 
 
 class SALA_PT_modo_leve_menu(bpy.types.Panel):
@@ -532,7 +539,7 @@ class SALA_PT_modo_leve_menu(bpy.types.Panel):
     bl_region_type = "HEADER"
 
     def draw(self, contexto: bpy.types.Context) -> None:
-        _desenhar_o_painel(self.layout, contexto)
+        _desenhar_o_painel(self.layout, contexto, com_lista=False)
         self.layout.separator()
         self.layout.label(text="Pontos na janela")
         leve.desenhar_controles(self.layout, contexto)
