@@ -10,13 +10,15 @@ O operador `sala.selecionar_na_placa` fica no clique esquerdo da 3D View (e com 
 ligado e no modo objeto:
 - Peça liberada (sem biblioteca, ou com Library Override): seleciona e torna ativa; Shift soma, ou tira se já era a ativa.
 - Peça só vinculada: não se seleciona sem o olho aberto, e a placa a desenha. Então o olho dela abre, ela vai ao Geometry
-  Nodes (sai de `devolvidas_ao_geometry_nodes()`, que o desenho pela placa respeita) e fica selecionada, para o artista
-  liberá-la (Library Override > Make). Ao perder a seleção, o olho fecha e ela volta à placa.
+  Nodes (entra em `devolvidas_ao_geometry_nodes()`, que o `modo_leve` respeita: não a desenha pela placa nem a toma por
+  mexida à mão) e fica selecionada, para o artista liberá-la (Library Override > Make). Ao perder a seleção, o `modo_leve`
+  a devolve à placa e fecha o olho dela: quem fecha o olho é só ele; aqui só se abre.
 - Fora das peças: o clique segue para a seleção normal do Blender (PASS_THROUGH).
 
-Contrato entre as frentes do Modo leve: a assinatura de `peca_sob_o_mouse` é fixa; o corpo é da frente da seleção.
+`peca_sob_o_mouse` numera pelo mesmo `desenho_na_placa.pecas_na_placa()` que o desenho de números usa, na mesma chamada.
 """
 import time
+from collections.abc import Callable
 
 import bpy
 import gpu
@@ -25,19 +27,18 @@ import numpy as np
 from . import dados, desenho_na_placa, vizinhanca
 from .desenho_na_placa import Vista
 
-# `ModoLeve` (dados.py) ainda não traz `raio_da_selecao_px`; enquanto não traz, lê-se da tabela, que já o tem.
-RAIO_DA_SELECAO_PX = int(dados._tabela(dados.ARQUIVO)["modo_leve"]["raio_da_selecao_px"])
-
-# O nome da propriedade do Window Manager que liga o Modo leve é do botão (outra frente); aqui só se lê.
-PROPRIEDADE_DO_MODO = "modo_leve"
+LEVE = dados.modo_leve()
 
 # As peças só vinculadas que a seleção devolveu ao Geometry Nodes, por `name_full`, e quanto durou o último clique (ms).
 _devolvidas: set[str] = set()
 ultimo_clique_ms: float = 0.0
+# Quem o clique avisa depois de mudar a seleção (o `modo_leve` põe aqui o `reclassificar`); sem ele, a classificação espera o
+# próximo aviso do Blender.
+ao_mudar_a_selecao: Callable[[], None] | None = None
 
 
 def modo_leve_ligado() -> bool:
-    return bool(getattr(bpy.context.window_manager, PROPRIEDADE_DO_MODO, False))
+    return bool(getattr(bpy.context.window_manager, desenho_na_placa.PROPRIEDADE_DO_BOTAO, False))
 
 
 def devolvidas_ao_geometry_nodes() -> frozenset[str]:
@@ -54,7 +55,7 @@ def _vista_da_regiao(contexto: bpy.types.Context) -> Vista:
 def peca_sob_o_mouse(contexto: bpy.types.Context, x_px: int, y_px: int) -> str | None:
     """O nome completo da peça desenhada pela placa sob o ponto (x, y) da região, ou None."""
     vista = _vista_da_regiao(contexto)
-    janela = vizinhanca.janela_de_leitura(x_px, y_px, RAIO_DA_SELECAO_PX, vista.largura_px, vista.altura_px)
+    janela = vizinhanca.janela_de_leitura(x_px, y_px, LEVE.raio_da_selecao_px, vista.largura_px, vista.altura_px)
     if janela is None:
         return None
     x0, y0, largura, altura = janela
@@ -92,28 +93,15 @@ def _objeto(nome_completo: str) -> bpy.types.Object | None:
 
 
 def devolver_todas() -> None:
-    """Fecha o olho das peças devolvidas ao Geometry Nodes e as devolve à placa (ao perder a seleção, ao desligar o modo)."""
-    nomes = list(_devolvidas)
+    """Esquece as peças devolvidas ao Geometry Nodes (ao desligar o modo ou abrir outro arquivo). O olho delas fica como está:
+    quem o fecha, se a peça voltar à placa, é o `modo_leve`."""
     _devolvidas.clear()
-    for nome in nomes:
-        objeto = _objeto(nome)
-        if objeto is not None:
-            objeto.hide_set(True)
 
 
-def _conferir_devolvidas() -> None:
-    perdidas = [n for n in _devolvidas if (o := _objeto(n)) is None or not o.select_get()]
-    for nome in perdidas:
+def conferir_devolvidas() -> None:
+    """Tira das devolvidas as peças que não estão mais selecionadas (ou que sumiram): elas voltam à placa."""
+    for nome in [n for n in _devolvidas if (o := _objeto(n)) is None or not o.select_get()]:
         _devolvidas.discard(nome)
-        objeto = _objeto(nome)
-        if objeto is not None:
-            objeto.hide_set(True)
-
-
-@bpy.app.handlers.persistent
-def _depois_de_atualizar(_grafo: object = None) -> None:
-    if _devolvidas:
-        _conferir_devolvidas()
 
 
 def _selecionar(contexto: bpy.types.Context, objeto: bpy.types.Object, somar: bool) -> None:
@@ -154,6 +142,8 @@ class SALA_OT_selecionar_na_placa(bpy.types.Operator):
         if objeto is None:
             raise ValueError(f"a peça {nome!r} sob o mouse não existe mais no arquivo")
         _selecionar(contexto, objeto, self.somar)
+        if ao_mudar_a_selecao is not None:
+            ao_mudar_a_selecao()
         return {"FINISHED"}
 
 
@@ -162,7 +152,6 @@ _atalhos: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 def register() -> None:
     bpy.utils.register_class(SALA_OT_selecionar_na_placa)
-    bpy.app.handlers.depsgraph_update_post.append(_depois_de_atualizar)
     teclado = bpy.context.window_manager.keyconfigs.addon
     if teclado is None:   # Blender sem janela
         return
@@ -174,9 +163,7 @@ def register() -> None:
 
 
 def unregister() -> None:
-    devolver_todas()
     for mapa, item in _atalhos:
         mapa.keymap_items.remove(item)
     _atalhos.clear()
-    bpy.app.handlers.depsgraph_update_post.remove(_depois_de_atualizar)
     bpy.utils.unregister_class(SALA_OT_selecionar_na_placa)

@@ -17,6 +17,10 @@ Blender não deixa mexer no modificador, então o olho dela fecha (`hide_set`). 
 artista mexer à mão no olho, no modificador ou no jeito de mostrar a peça, ela sai do cuidado do Modo leve até o botão ser
 desligado e ligado de novo.
 
+A peça só vinculada selecionada por clique (`selecao_na_placa`) volta ao Geometry Nodes enquanto estiver selecionada: a seleção
+abre o olho dela e a declara em `devolvidas_ao_geometry_nodes()`; aqui ela deixa de ser "mexida à mão" e de ir à placa (motivo
+`selecionada`), e ao perder a seleção volta à placa e o olho fecha de novo. Só este módulo fecha o olho.
+
 O que muda nas peças é devolvido antes de salvar (`save_pre`) e refeito depois (`save_post`), ao abrir outro arquivo
 (`load_post`, porque o salvamento automático não chama `save_pre` e grava o estado aplicado), ao desligar e ao descarregar o
 complemento. Depois de desfazer ou refazer (`undo_post`, `redo_post`) as referências aos objetos morrem: os objetos são
@@ -30,11 +34,11 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
-from . import ao_vivo, desenho_na_placa, leve
+from . import ao_vivo, desenho_na_placa, leve, selecao_na_placa
 from .desenho_na_placa import Entrada
 
 PLACA = desenho_na_placa.PLACA
-PROPRIEDADE_DO_BOTAO = "modo_leve"
+PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
 
 
 @dataclass
@@ -188,6 +192,11 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier, escondidas: set[str]) 
         _devolver(peca)
         peca.destino, peca.motivo, peca.detalhe = "gn", motivo, detalhe
 
+    if peca.nome in selecao_na_placa.devolvidas_ao_geometry_nodes():
+        # O olho foi aberto pela seleção, não pelo artista: o Geometry Nodes desenha a peça até ela perder a seleção.
+        peca.aplicado, peca.do_artista = False, False
+        peca.destino, peca.motivo, peca.detalhe, peca.visivel = "gn", "selecionada", "", True
+        return
     if peca.do_artista:
         peca.destino, peca.motivo, peca.visivel = "gn", "mexida", False
         return
@@ -231,6 +240,7 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier, escondidas: set[str]) 
 
 def _passo() -> None:
     camada = bpy.context.view_layer
+    selecao_na_placa.conferir_devolvidas()
     escondidas = _colecoes_escondidas(camada)
     vistos: set[str] = set()
     luzes: list[bpy.types.Object] = []
@@ -378,6 +388,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     _M.pecas.clear()
     _identificadores.clear()
     desenho_na_placa.liberar_tudo()
+    selecao_na_placa.devolver_todas()
     _tirar_handlers()
     _M.ligado = False
     gerenciador = bpy.context.window_manager
@@ -432,6 +443,7 @@ def _comecar() -> None:
 def _parar() -> None:
     """Desliga: devolve o que mudou nas peças e solta a placa."""
     _devolver_tudo()
+    selecao_na_placa.devolver_todas()
     _M.pecas.clear()
     _M.ligado = False
     _tirar_handlers()
@@ -560,7 +572,7 @@ def _desenhar_na_vista() -> None:
         return
     recorte = tuple(tuple(p) for p in dados.clip_planes) if dados.use_clip_planes else ()
     desenho_na_placa.desenhar(desenho_na_placa.Vista(dados.view_matrix.copy(), dados.window_matrix.copy(), regiao.width,
-                                                     regiao.height, recorte))
+                                                     regiao.height, recorte, com_contorno=True))
 
 
 CLASSES = (SALA_PT_modo_leve, SALA_PT_modo_leve_menu)
@@ -585,9 +597,11 @@ def register() -> None:
     _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_o_selo, (), "WINDOW", "POST_PIXEL")))
     bpy.app.handlers.load_post.append(_ao_abrir)
     bpy.types.VIEW3D_HT_header.append(_no_cabecalho)
+    selecao_na_placa.ao_mudar_a_selecao = reclassificar
 
 
 def unregister() -> None:
+    selecao_na_placa.ao_mudar_a_selecao = None
     _parar()
     if _ao_abrir in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_ao_abrir)
