@@ -249,6 +249,10 @@ def _desenhar_as_superficies() -> None:
             projecao = camera.calc_matrix_camera(grafo, x=largura, y=altura)
             fora.draw_view3d(cena, contexto.view_layer, area.spaces.active, regiao, vista, projecao, do_color_management=True)
             with fora.bind():   # as peças que o Modo leve desenha pela placa não passam pelo draw_view3d
+                # A profundidade que o draw_view3d deixa no fora da tela não serve ao teste das bolinhas (medido no Metal: com
+                # ela, nenhum ponto passa; sem teste, passam todos). Limpa-se, e as bolinhas se ordenam só entre elas: uma
+                # malha do Blender na cena não as tapa no visor.
+                gpu.state.active_framebuffer_get().clear(depth=1.0)
                 desenho_na_placa.desenhar(desenho_na_placa.Vista(vista, projecao, largura, altura, ()))
             _copiar(fora.texture_color, guardada)
         finally:
