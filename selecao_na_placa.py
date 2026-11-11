@@ -25,7 +25,8 @@ import numpy as np
 from . import dados, desenho_na_placa, vizinhanca
 from .desenho_na_placa import Vista
 
-LEVE = dados.modo_leve()
+# `ModoLeve` (dados.py) ainda não traz `raio_da_selecao_px`; enquanto não traz, lê-se da tabela, que já o tem.
+RAIO_DA_SELECAO_PX = int(dados._tabela(dados.ARQUIVO)["modo_leve"]["raio_da_selecao_px"])
 
 # O nome da propriedade do Window Manager que liga o Modo leve é do botão (outra frente); aqui só se lê.
 PROPRIEDADE_DO_MODO = "modo_leve"
@@ -53,7 +54,7 @@ def _vista_da_regiao(contexto: bpy.types.Context) -> Vista:
 def peca_sob_o_mouse(contexto: bpy.types.Context, x_px: int, y_px: int) -> str | None:
     """O nome completo da peça desenhada pela placa sob o ponto (x, y) da região, ou None."""
     vista = _vista_da_regiao(contexto)
-    janela = vizinhanca.janela_de_leitura(x_px, y_px, LEVE.raio_da_selecao_px, vista.largura_px, vista.altura_px)
+    janela = vizinhanca.janela_de_leitura(x_px, y_px, RAIO_DA_SELECAO_PX, vista.largura_px, vista.altura_px)
     if janela is None:
         return None
     x0, y0, largura, altura = janela
