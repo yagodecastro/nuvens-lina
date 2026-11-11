@@ -88,6 +88,7 @@ class ModoLeve:
     intervalo_do_foco_s: float
     espera_do_foco_s: float
     rotulo_no_cabecalho: str
+    raio_da_selecao_px: int           # o quadrado lido em volta do mouse na seleção por clique do Modo leve
 
 
 @dataclass(frozen=True)
@@ -219,11 +220,14 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
                     _controle(m["pontos"]), _controle(m["raio_do_foco_m"]), _controle(m["pontos_fora_do_foco"]),
                     str(m["nome_da_trava"]), str(m["descricao_da_trava"]), str(m["fim_da_descricao"]),
                     float(m["faixa_de_transicao_m"]), propriedades, float(m["sem_limite_m"]),
-                    float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]), str(m["rotulo_no_cabecalho"]))
+                    float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]), str(m["rotulo_no_cabecalho"]),
+                    int(m["raio_da_selecao_px"]))
     if leve.pontos.minimo < 1 or leve.pontos.maximo != 100 or leve.pontos_fora_do_foco.maximo > 100:
         raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100, e os Pontos fora do foco até 100 no máximo")
     if leve.raio_do_foco_m.minimo != 0 or leve.faixa_de_transicao_m <= 0 or leve.intervalo_do_foco_s <= 0:
         raise ValueError("modo_leve: o raio do foco começa em 0 (desligado), e a faixa e o intervalo são maiores que 0")
+    if leve.raio_da_selecao_px < 0:
+        raise ValueError("modo_leve.raio_da_selecao_px: não pode ser negativo")
     return leve
 
 

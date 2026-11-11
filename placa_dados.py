@@ -37,6 +37,12 @@ class Painel:
 
 
 @dataclass(frozen=True)
+class Contorno:
+    cor: tuple[float, float, float, float]
+    escala_do_ponto: float      # quantas vezes o ponto da peça selecionada, por trás dele
+
+
+@dataclass(frozen=True)
 class LuzDePartida:
     direcao: tuple[float, float, float]
     cor: tuple[float, float, float]
@@ -67,6 +73,7 @@ class Placa:
     luz_de_partida: LuzDePartida
     divisor_da_luz_de_ponto: float
     semente: int
+    contorno: Contorno
     selo: Selo
     painel: Painel
     motivos: dict[str, str]
@@ -102,12 +109,15 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         int(p["planos_maximos"]), int(p["ubos_em_anel"]),
         LuzDePartida(_vetor(luz["direcao"], 3), _vetor(luz["cor"], 3), float(luz["forca"]), _vetor(luz["ambiente"], 3)),  # type: ignore[arg-type]
         float(p["divisor_da_luz_de_ponto"]), int(m["semente"]),
+        Contorno(_vetor(p["contorno"]["cor"], 4), float(p["contorno"]["escala_do_ponto"])),  # type: ignore[arg-type]
         Selo(str(s["texto"]), int(s["tamanho_px"]), int(s["margem_px"]), int(s["preenchimento_px"]),
              _vetor(s["cor_do_texto"], 4), _vetor(s["cor_do_fundo"], 4)),  # type: ignore[arg-type]
         Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"])),
         {str(k): str(v) for k, v in p["motivos"].items()})
     if resultado.luzes_maximas < 1 or resultado.planos_maximos < 1 or resultado.ubos_em_anel < 1:
         raise ValueError("modo_leve.placa: luzes_maximas, planos_maximos e ubos_em_anel precisam ser pelo menos 1")
+    if resultado.contorno.escala_do_ponto <= 1:
+        raise ValueError("modo_leve.placa.contorno: a escala do ponto precisa passar de 1, ou o contorno não aparece")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
         raise ValueError("modo_leve.placa: o ponto mínimo na tela precisa ser positivo e não passar do máximo")
     return resultado
