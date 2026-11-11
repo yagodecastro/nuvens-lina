@@ -1,7 +1,7 @@
 """Visor ao vivo: as cinco superfícies da sala desenhadas como a 3D View se desenha, e não renderizadas.
 
 Cada superfície é desenhada pela câmera dela numa textura fora da tela (`GPUOffScreen.draw_view3d`), com os Pontos na
-janela. A Sala (a sala simulada, marcas.py) e a Fita, cada uma num Image Editor, mostram essas texturas. Mexer na cena,
+janela e as peças que o Modo leve desenha pela placa (`desenho_na_placa.desenhar`, depois de cada superfície). A Sala (a sala simulada, marcas.py) e a Fita, cada uma num Image Editor, mostram essas texturas. Mexer na cena,
 mudar o quadro ou o shading refaz as texturas depois de `atraso_s` parado; durante a reprodução, só quando ela para. O
 desenho fora da tela só roda no desenho de uma 3D View: alguma janela precisa ter uma à vista, como a principal.
 
@@ -23,7 +23,7 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 
-from . import visor
+from . import desenho_na_placa, visor
 from .visor import SALA, VISOR
 
 # Motores que desenham em Rendered fora da tela; com os outros, o visor não fica no Rendered.
@@ -245,8 +245,11 @@ def _desenhar_as_superficies() -> None:
             guardada = _texturas[nome] = gpu.types.GPUTexture((largura, altura), format="RGBA8")
         fora = gpu.types.GPUOffScreen(largura, altura)
         try:
-            fora.draw_view3d(cena, contexto.view_layer, area.spaces.active, regiao, camera.matrix_world.inverted(),
-                             camera.calc_matrix_camera(grafo, x=largura, y=altura), do_color_management=True)
+            vista = camera.matrix_world.inverted()
+            projecao = camera.calc_matrix_camera(grafo, x=largura, y=altura)
+            fora.draw_view3d(cena, contexto.view_layer, area.spaces.active, regiao, vista, projecao, do_color_management=True)
+            with fora.bind():   # as peças que o Modo leve desenha pela placa não passam pelo draw_view3d
+                desenho_na_placa.desenhar(desenho_na_placa.Vista(vista, projecao, largura, altura, ()))
             _copiar(fora.texture_color, guardada)
         finally:
             fora.free()
