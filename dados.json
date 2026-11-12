@@ -94,7 +94,7 @@
   "entrada_dos_pontos": "Pontos no render (%)",
   "botao": {
    "nome": "Modo leve",
-   "descricao": "Desenha as nuvens direto pela placa de vídeo, só na janela e só nesta sessão: o render (F12), o render.py e o Renderizar a fita não mudam. As peças que só têm o Pontos da nuvem saem do Geometry Nodes e a janela fica bem mais leve. Para navegar; para julgar o visual, desligue"
+   "descricao": "Desenha as nuvens direto pela placa de vídeo, só na janela: o render (F12), o render.py e o Renderizar a fita não mudam. As peças que só têm o Pontos da nuvem saem do Geometry Nodes e a janela fica bem mais leve. Para navegar; para julgar o visual, desligue"
   },
   "teto_de_pontos": {
    "nome": "Teto de pontos (milhões)",
@@ -195,7 +195,7 @@
   "sem_limite_m": 1000000000.0,
   "intervalo_do_foco_s": 0.1,
   "espera_do_foco_s": 0.3,
-  "fim_da_descricao": ". Não muda o render (F12 e o visor da sala), que segue o Pontos no render (%) de cada peça, e o valor não é gravado no arquivo",
+  "fim_da_descricao": ". Não muda o render (F12 e o visor da sala), que segue o Pontos no render (%) de cada peça. O valor fica guardado no arquivo",
   "descricao_da_trava": "Congela o foco onde está, para se afastar e olhar o mesmo lugar de longe; solto, o foco segue o centro da vista"
  }
 }

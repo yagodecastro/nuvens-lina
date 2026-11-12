@@ -18,15 +18,19 @@ não muda o centro, e nada é refeito; arrastá-la para o lado, Frame Selected o
 Os valores vão para propriedades da cena (`propriedade_da_cena` e `propriedades_da_cena`), que o grupo de cada peça lê por
 drivers (pontos.reduzir_na_janela, no nuvens-blender). Assim o complemento não mexe na peça, que chega vinculada da
 biblioteca, nem na tomada do artista. Sem as propriedades (Blender sem o complemento, ou 100% e foco desligado), a peça
-aparece inteira. Nada disso vai para o arquivo: os controles ficam no Window Manager, que o Blender não grava, e as
-propriedades saem das cenas antes de salvar e voltam logo depois. Ao abrir outro arquivo, os valores continuam.
+aparece inteira. Essas propriedades saem das cenas antes de salvar e voltam logo depois: sem o complemento, a tomada abre
+inteira. Os controles ficam no Window Manager, e a escolha do artista vai também para o arquivo (`opcoes.py`): ao abrir,
+os Pontos na janela, o Raio do foco e os Pontos fora do foco voltam ao que o arquivo guarda (num arquivo de antes, aos
+valores de partida). O lugar do foco e a trava não vão para o arquivo; a trava segue na sessão, como o foco travado.
 """
 import time
+from collections.abc import Callable
 
 import bpy
 from mathutils import Matrix, Vector
 
-from . import dados
+from . import dados, opcoes
+from .opcoes import Propriedade
 
 LEVE = dados.modo_leve()
 PROPRIEDADES = LEVE.propriedades_da_cena
@@ -140,13 +144,13 @@ def _seguir_o_foco() -> float:
     return LEVE.intervalo_do_foco_s
 
 
-# O Window Manager volta ao padrão quando outro arquivo é aberto; a sessão guarda os valores para devolvê-los.
-_na_sessao: dict[str, int | bool] = {}
+# A trava do foco não vai para o arquivo (o lugar do foco também não): a sessão a guarda para devolvê-la ao abrir outro.
+_na_sessao: dict[str, bool] = {}
 
 
 def _ao_mudar(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
-    for nome in (*CONTROLES, "travar_foco"):
-        _na_sessao[nome] = getattr(gerenciador, nome)
+    _na_sessao["travar_foco"] = gerenciador.travar_foco
+    opcoes.guardar(gerenciador, CONTROLES)
     aplicar()
 
 
@@ -162,11 +166,12 @@ def _depois_de_salvar(_arquivo: str, _grafo: object = None) -> None:
 
 @bpy.app.handlers.persistent
 def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
-    """O arquivo aberto segue os valores de antes de abri-lo. O foco travado fica onde estava; o solto é lido de novo."""
+    """Os controles voltam ao que o arquivo aberto guarda (os valores de partida, num arquivo de antes). O foco travado fica
+    onde estava; o solto é lido de novo."""
     gerenciador = bpy.context.window_manager
-    guardados = dict(_na_sessao)
+    guardados = {**opcoes.ler(bpy.context.scene, CONTROLES), **_na_sessao}
     _foco.update(lido=None, area=None, vistas={})
-    if not guardados.get("travar_foco"):
+    if not _na_sessao.get("travar_foco"):
         _foco["gravado"] = None
     for nome, valor in guardados.items():
         if getattr(gerenciador, nome) != valor:
@@ -208,13 +213,18 @@ HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.sav
             (bpy.app.handlers.load_post, _ao_abrir))
 
 
+def definicoes(ao_mudar: Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None) -> dict[str, Propriedade]:
+    """Os controles que o artista escolhe e o arquivo guarda (sem a trava do foco), com nome, limites e partida do dados.json."""
+    return {nome: bpy.props.IntProperty(name=c.nome, subtype=UNIDADES[nome], default=c.partida, min=c.minimo, max=c.maximo,
+                                        step=c.passo, update=ao_mudar, description=c.descricao + LEVE.fim_da_descricao)
+            for nome, c in CONTROLES.items()}
+
+
 def register() -> None:
     for classe in CLASSES:
         bpy.utils.register_class(classe)
-    for nome, c in CONTROLES.items():
-        setattr(bpy.types.WindowManager, nome, bpy.props.IntProperty(
-            name=c.nome, subtype=UNIDADES[nome], default=c.partida, min=c.minimo, max=c.maximo, step=c.passo,
-            update=_ao_mudar, description=c.descricao + LEVE.fim_da_descricao))
+    for nome, definicao in definicoes(_ao_mudar).items():
+        setattr(bpy.types.WindowManager, nome, definicao)
     bpy.types.WindowManager.travar_foco = bpy.props.BoolProperty(
         name=LEVE.nome_da_trava, default=False, update=_ao_mudar,
         description=LEVE.descricao_da_trava)
