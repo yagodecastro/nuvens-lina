@@ -23,10 +23,14 @@ abre o olho dela e a declara em `devolvidas_ao_geometry_nodes()`; aqui ela deixa
 `selecionada`), e ao perder a seleção volta à placa e o olho fecha de novo. Só este módulo fecha o olho. Enquanto o Geometry
 Nodes a desenha, ela segue numerada na textura da seleção (`Entrada.so_na_selecao`), para o clique achá-la e não a peça atrás.
 
-O que muda nas peças é devolvido antes de salvar (`save_pre`) e refeito depois (`save_post`), ao abrir outro arquivo
-(`load_post`, porque o salvamento automático não chama `save_pre` e grava o estado aplicado), ao desligar e ao descarregar o
-complemento. Depois de desfazer ou refazer (`undo_post`, `redo_post`) as referências aos objetos morrem: os objetos são
-buscados de novo, e o que o desfazer voltou é aplicado outra vez, senão a peça sairia duas vezes.
+O que muda nas peças é devolvido antes de salvar (`save_pre`) e refeito depois (`save_post`), ao desligar e ao descarregar o
+complemento. Devolver é campo por campo (`marca_do_modo_leve`): só volta o campo que ainda está como o Modo leve o deixou, e
+o que o artista mudou depois fica. A peça que deixa de parecer aplicada (o artista mudou o *Display As*, um desfazer) tem
+devolvido na hora o que ainda é do Modo leve, antes de sair do cuidado dele. O salvamento automático não chama `save_pre` e
+grava as peças aplicadas: por isso cada peça aplicada tem uma marca na camada de vista, que vai junto para o arquivo, e ao
+abrir um arquivo (`load_post`), nesta sessão ou numa nova, as peças marcadas voltam ao que eram. Depois de desfazer ou
+refazer (`undo_post`, `redo_post`) as referências aos objetos morrem: os objetos são buscados de novo, e o que o desfazer
+voltou é aplicado outra vez, senão a peça sairia duas vezes.
 """
 import traceback
 from collections.abc import Callable
@@ -37,8 +41,16 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
-from . import ao_vivo, desenho_na_placa, leve, opcoes, selecao_na_placa
+from . import (
+    ao_vivo,
+    desenho_na_placa,
+    leve,
+    marca_do_modo_leve,
+    opcoes,
+    selecao_na_placa,
+)
 from .desenho_na_placa import Entrada
+from .marca_do_modo_leve import Agora, Devolucao, Marca
 from .opcoes import Propriedade
 
 PLACA = desenho_na_placa.PLACA
@@ -54,9 +66,7 @@ class Peca:
     modo: str                       # "override" (editável: local ou liberada) ou "vinculada"
     aplicado: bool = False          # o complemento tirou a peça do desenho do Blender
     do_artista: bool = False        # o artista mexeu à mão depois: fora do cuidado até religar
-    original_modificador: bool = True
-    original_display: str = "TEXTURED"
-    original_oculto: bool = False
+    marca: Marca | None = None      # os valores de antes de aplicar
     destino: str = "gn"             # "placa" ou "gn"
     motivo: str = "carregando"      # chave de PLACA.motivos
     detalhe: str = ""               # o modificador do efeito ou o erro
@@ -138,41 +148,102 @@ def _aparece(objeto: bpy.types.Object, peca: Peca | None, escondidas: set[str]) 
 
 # ---- tirar e devolver a peça ----
 
-def _parece_aplicado(peca: Peca) -> bool:
-    objeto = peca.objeto
-    if peca.modo == "vinculada":
-        return objeto.hide_get()
+def _agora(objeto: bpy.types.Object, camada: bpy.types.ViewLayer | None = None) -> Agora:
+    """Os campos que o Modo leve muda, como a peça está; o olho, na `camada` (sem ela, na camada de vista aberta)."""
     modificador = _modificador_dos_pontos(objeto)
-    return modificador is not None and not modificador.show_viewport and objeto.display_type == "BOUNDS"
+    return Agora(None if modificador is None else modificador.show_viewport, objeto.display_type, objeto.hide_get(view_layer=camada))
 
+
+def _por(objeto: bpy.types.Object, devolucao: Devolucao, camada: bpy.types.ViewLayer | None = None) -> None:
+    if devolucao.oculto is not None:
+        objeto.hide_set(devolucao.oculto, view_layer=camada)
+    modificador = _modificador_dos_pontos(objeto)
+    if devolucao.modificador is not None and modificador is not None:
+        modificador.show_viewport = devolucao.modificador
+    if devolucao.display is not None:
+        objeto.display_type = devolucao.display
+
+
+def _parece_aplicado(peca: Peca) -> bool:
+    return marca_do_modo_leve.parece_aplicada(Marca(peca.modo), _agora(peca.objeto))
+
+
+def _marca_de(peca: Peca) -> Marca:
+    """A peça aplicada sem marca na memória (o Modo leve foi religado e um desfazer voltou a peça aplicada, sem marca na
+    camada) volta aos valores de partida da Marca, como antes da 1.11.3."""
+    return peca.marca if peca.marca is not None else Marca(peca.modo)
+
+
+# ---- as marcas na camada de vista, que vão para o arquivo ----
+
+def _camadas_do_arquivo() -> list[bpy.types.ViewLayer]:
+    return [camada for cena in bpy.data.scenes if cena.library is None for camada in cena.view_layers]
+
+
+def _marcas(camada: bpy.types.ViewLayer) -> dict[str, Marca]:
+    return marca_do_modo_leve.ler(camada.get(marca_do_modo_leve.PROPRIEDADE))
+
+
+def _gravar_as_marcas(camada: bpy.types.ViewLayer, marcas: dict[str, Marca]) -> None:
+    if marcas:
+        camada[marca_do_modo_leve.PROPRIEDADE] = marca_do_modo_leve.escrever(marcas)
+    elif camada.get(marca_do_modo_leve.PROPRIEDADE) is not None:
+        del camada[marca_do_modo_leve.PROPRIEDADE]
+
+
+def _marcar(nome: str, marca: Marca) -> None:
+    camada = bpy.context.view_layer
+    marcas = _marcas(camada)
+    marcas[nome] = marca
+    _gravar_as_marcas(camada, marcas)
+
+
+def _desmarcar(nome: str) -> None:
+    for camada in _camadas_do_arquivo():
+        marcas = _marcas(camada)
+        if marcas.pop(nome, None) is not None:
+            _gravar_as_marcas(camada, marcas)
+
+
+def _devolver_pelas_marcas() -> None:
+    """Devolve, campo por campo, as peças marcadas em cada camada de vista do arquivo e apaga as marcas. É o que faz voltar
+    as peças de um arquivo gravado com elas aplicadas (salvamento automático), mesmo numa sessão nova, e o que sobra de
+    marca de peça que o Modo leve não acompanha mais (apagada ou renomeada: a marca é pelo nome e fica sem objeto)."""
+    objetos = _objetos_pelo_nome()
+    for camada in _camadas_do_arquivo():
+        for nome, marca in _marcas(camada).items():
+            objeto = objetos.get(nome)
+            if objeto is not None:
+                _por(objeto, marca_do_modo_leve.o_que_devolver(marca, _agora(objeto, camada)), camada)
+        _gravar_as_marcas(camada, {})
+
+
+# ---- tirar e devolver a peça ----
 
 def _aplicar(peca: Peca, modificador: bpy.types.Modifier) -> None:
     if peca.aplicado:
         return
     objeto = peca.objeto
     if peca.modo == "override":
-        peca.original_modificador, peca.original_display = modificador.show_viewport, objeto.display_type
+        peca.marca = Marca("override", modificador=modificador.show_viewport, display=objeto.display_type)
         modificador.show_viewport = False
-        objeto.display_type = "BOUNDS"
+        objeto.display_type = marca_do_modo_leve.CAIXA
     else:
-        peca.original_oculto = objeto.hide_get()
+        peca.marca = Marca("vinculada", oculto=objeto.hide_get())
         objeto.hide_set(True)
+    _marcar(peca.nome, peca.marca)
     peca.aplicado = True
 
 
 def _devolver(peca: Peca) -> None:
+    """Volta ao valor de antes cada campo que ainda está como o Modo leve o deixou; o que o artista mudou depois fica."""
     if not peca.aplicado:
         return
     peca.aplicado = False
+    _desmarcar(peca.nome)
     try:
         objeto = peca.objeto
-        if peca.modo == "vinculada":
-            objeto.hide_set(peca.original_oculto)
-            return
-        modificador = _modificador_dos_pontos(objeto)
-        if modificador is not None:
-            modificador.show_viewport = peca.original_modificador
-        objeto.display_type = peca.original_display
+        _por(objeto, marca_do_modo_leve.o_que_devolver(_marca_de(peca), _agora(objeto)))
     except ReferenceError:
         return   # o objeto foi apagado: não há o que devolver
 
@@ -180,6 +251,7 @@ def _devolver(peca: Peca) -> None:
 def _devolver_tudo() -> None:
     for peca in _M.pecas.values():
         _devolver(peca)
+    _devolver_pelas_marcas()
     _contorno_do_blender(False)
 
 
@@ -226,7 +298,8 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier, escondidas: set[str]) 
         peca.destino, peca.motivo, peca.visivel = "gn", "mexida", False
         return
     if peca.aplicado and not _parece_aplicado(peca):
-        peca.aplicado, peca.do_artista = False, True
+        _devolver(peca)   # o campo que o artista não mudou ainda é do Modo leve: volta antes de a peça sair do cuidado dele
+        peca.do_artista = True
         peca.destino, peca.motivo, peca.visivel = "gn", "mexida", False
         return
     peca.visivel = _aparece(objeto, peca, escondidas)
@@ -368,11 +441,13 @@ def _objetos_pelo_nome() -> dict[str, bpy.types.Object]:
 @bpy.app.handlers.persistent
 def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
     """As referências Python aos objetos morrem no desfazer e no refazer. Busca os objetos de novo e vê o que o desfazer
-    deixou: a peça que voltou ao Geometry Nodes é aplicada de novo pela classificação."""
+    deixou: a peça que voltou ao Geometry Nodes é aplicada de novo pela classificação. A que voltou com só parte do que o
+    Modo leve muda (o artista mudou o resto antes do desfazer) tem devolvida essa parte e fica com o artista."""
     if not _M.ligado:
         return
     _identificadores.clear()
     objetos = _objetos_pelo_nome()
+    guardadas = _marcas(bpy.context.view_layer)
     for nome in list(_M.pecas):
         peca = _M.pecas[nome]
         objeto = objetos.get(nome)
@@ -381,17 +456,24 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
             del _M.pecas[nome]
             continue
         peca.objeto = objeto
-        parece = _parece_aplicado(peca)
-        if peca.do_artista and parece:
+        if _parece_aplicado(peca):
             peca.do_artista = False
-        peca.aplicado = parece and not peca.do_artista
+            peca.aplicado = True
+            peca.marca = guardadas.get(nome, _marca_de(peca))
+            if nome not in guardadas:
+                _marcar(nome, peca.marca)
+            continue
+        if peca.aplicado:
+            if marca_do_modo_leve.o_que_devolver(_marca_de(peca), _agora(objeto)) != Devolucao():
+                peca.do_artista = True
+            _devolver(peca)
     reclassificar()
 
 
 @bpy.app.handlers.persistent
 def _antes_de_salvar(_arquivo: str, _grafo: object = None) -> None:
     if _M.ligado:
-        _devolver_tudo()
+        _devolver_tudo()   # com as marcas: o arquivo salvo não as leva
 
 
 @bpy.app.handlers.persistent
@@ -401,12 +483,14 @@ def _depois_de_salvar(_arquivo: str, _grafo: object = None) -> None:
 
 @bpy.app.handlers.persistent
 def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
-    """Os objetos do arquivo anterior morreram. Se este é o mesmo arquivo (reverter, recuperar o salvamento automático), as
-    peças que parecem ter sido aplicadas por nós voltam ao Geometry Nodes; depois os controles voltam ao que o arquivo guarda
-    (os valores de partida, num arquivo de antes) e o Modo leve recomeça do zero, se o arquivo o guarda ligado."""
+    """Os objetos do arquivo anterior morreram. As peças que o arquivo guarda aplicadas (salvamento automático), nesta sessão
+    ou numa nova, voltam ao que eram pelas marcas da camada de vista. Um arquivo gravado aplicado antes das marcas (1.11.2)
+    só volta se for desta sessão, pelo que a memória guarda das peças. Depois os controles voltam ao que o arquivo guarda (os
+    valores de partida, num arquivo de antes) e o Modo leve recomeça do zero, se o arquivo o guarda ligado."""
     escolhas = opcoes.ler(bpy.context.scene, (PROPRIEDADE_DO_BOTAO, *CONTROLES))
     ligado = bool(escolhas.pop(PROPRIEDADE_DO_BOTAO))
     _contorno_guardado.clear()   # as 3D Views do arquivo anterior morreram; o arquivo novo traz o valor salvo
+    _devolver_pelas_marcas()
     objetos = _objetos_pelo_nome()
     for peca in _M.pecas.values():
         objeto = objetos.get(peca.nome)
