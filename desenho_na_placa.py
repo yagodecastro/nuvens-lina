@@ -317,8 +317,7 @@ def carregar(nome: str, objeto: bpy.types.Object) -> Carregada:
 
 
 def ambiente_da_cena(cena: bpy.types.Scene) -> tuple[float, float, float] | None:
-    """O céu que ilumina: a cor vezes a força do nó Background mais claro do mundo (nas cenas de `luz.py`, o "Céu que
-    ilumina"); a cor do mundo sem nós; None sem mundo."""
+    """O céu que ilumina: a cor vezes a força do nó Background mais claro do mundo; a cor do mundo sem nós; None sem mundo."""
     mundo = cena.world
     if mundo is None:
         return None
