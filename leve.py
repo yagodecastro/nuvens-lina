@@ -9,6 +9,9 @@ botão Modo leve (`modo_leve.py`), no cabeçalho da 3D View:
 - Pontos fora do foco (%): além do raio, a parte desce, suave, numa faixa de `faixa_de_transicao_m`, até esse valor, que
   nunca passa dos Pontos na janela; em 0, só o foco aparece.
 - Travar foco: congela o foco onde está, para o artista se afastar e olhar o mesmo lugar de longe.
+- O botão dos Pontos na janela (`botao_dos_pontos`), também no cabeçalho, ao lado do Modo leve, com a parte em uso no
+  rótulo: desligado, nada vai para a cena e a placa do Modo leve não reduz (as peças aparecem inteiras, como em 100% sem
+  foco); os três controles acima ficam como estão e voltam a valer ao religar. Não depende do Modo leve.
 
 O foco é o centro em torno do qual a vista gira (`view_location`), não o olho, a câmera da cena ou as da sala. Vale a 3D View
 em que o artista mexeu por último. O grupo "Pontos da nuvem" não sabe onde ela está: um timer lê o
@@ -30,13 +33,16 @@ import bpy
 from mathutils import Matrix, Vector
 
 from . import dados, opcoes
+from .desenho_na_placa import PROPRIEDADE_DO_BOTAO_DOS_PONTOS as BOTAO
+from .desenho_na_placa import PROPRIEDADE_DOS_PONTOS_NA_JANELA as PONTOS
 from .opcoes import Propriedade
 
 LEVE = dados.modo_leve()
 PROPRIEDADES = LEVE.propriedades_da_cena
 TODAS = (LEVE.propriedade_da_cena, *PROPRIEDADES.values())
-CONTROLES = {"pontos_na_janela": LEVE.pontos, "raio_do_foco_m": LEVE.raio_do_foco_m,
+CONTROLES = {PONTOS: LEVE.pontos, "raio_do_foco_m": LEVE.raio_do_foco_m,
              "pontos_fora_do_foco": LEVE.pontos_fora_do_foco}
+NO_ARQUIVO = (BOTAO, *CONTROLES)   # o que o arquivo guarda (opcoes.py)
 
 
 def redesenhar() -> None:
@@ -78,7 +84,9 @@ def centro_da_vista() -> Vector | None:
 
 
 def valores(gerenciador: bpy.types.WindowManager) -> dict[str, float | list[float]]:
-    """O que vai para as cenas; vazio quando não há redução."""
+    """O que vai para as cenas; vazio quando não há redução ou o botão está desligado."""
+    if not getattr(gerenciador, BOTAO):
+        return {}
     geral = gerenciador.pontos_na_janela / 100
     if gerenciador.raio_do_foco_m <= 0:
         return {} if geral >= 1 else {LEVE.propriedade_da_cena: geral}
@@ -129,7 +137,7 @@ def aplicar() -> None:
 
 def _seguir_o_foco() -> float:
     gerenciador = bpy.context.window_manager
-    if gerenciador is None or gerenciador.raio_do_foco_m <= 0 or gerenciador.travar_foco:
+    if gerenciador is None or not getattr(gerenciador, BOTAO) or gerenciador.raio_do_foco_m <= 0 or gerenciador.travar_foco:
         return LEVE.intervalo_do_foco_s
     centro = centro_da_vista()
     if centro is None:
@@ -150,7 +158,7 @@ _na_sessao: dict[str, bool] = {}
 
 def _ao_mudar(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
     _na_sessao["travar_foco"] = gerenciador.travar_foco
-    opcoes.guardar(gerenciador, CONTROLES)
+    opcoes.guardar(gerenciador, NO_ARQUIVO)
     aplicar()
 
 
@@ -169,7 +177,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     """Os controles voltam ao que o arquivo aberto guarda (os valores de partida, num arquivo de antes). O foco travado fica
     onde estava; o solto é lido de novo."""
     gerenciador = bpy.context.window_manager
-    guardados = {**opcoes.ler(bpy.context.scene, CONTROLES), **_na_sessao}
+    guardados = {**opcoes.ler(bpy.context.scene, NO_ARQUIVO), **_na_sessao}
     _foco.update(lido=None, area=None, vistas={})
     if not _na_sessao.get("travar_foco"):
         _foco["gravado"] = None
@@ -179,9 +187,29 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     aplicar()
 
 
+def porcentagem_em_uso(gerenciador: bpy.types.WindowManager) -> int:
+    """A parte geral dos pontos que a janela desenha agora: 100 com o botão desligado."""
+    return int(getattr(gerenciador, PONTOS)) if getattr(gerenciador, BOTAO) else 100
+
+
+def desenhar_o_botao(layout: bpy.types.UILayout, contexto: bpy.types.Context, texto: str | None = None) -> None:
+    """O botão que liga e desliga os Pontos na janela; no cabeçalho, com a parte em uso no rótulo."""
+    botao = LEVE.botao_dos_pontos
+    layout.prop(contexto.window_manager, BOTAO, toggle=True, icon=botao.icone,
+                text=botao.nome if texto is None else texto)
+
+
+def desenhar_no_cabecalho(layout: bpy.types.UILayout, contexto: bpy.types.Context) -> None:
+    rotulo = LEVE.botao_dos_pontos.rotulo_no_cabecalho.format(porcentagem=porcentagem_em_uso(contexto.window_manager))
+    desenhar_o_botao(layout, contexto, rotulo)
+
+
 def desenhar_controles(layout: bpy.types.UILayout, contexto: bpy.types.Context) -> None:
     gerenciador = contexto.window_manager
-    layout.prop(gerenciador, "pontos_na_janela", slider=True)
+    desenhar_o_botao(layout, contexto)
+    layout = layout.column()
+    layout.active = bool(getattr(gerenciador, BOTAO))
+    layout.prop(gerenciador, PONTOS, slider=True)
     layout.prop(gerenciador, "raio_do_foco_m")
     ligado = gerenciador.raio_do_foco_m > 0
     coluna = layout.column()
@@ -207,17 +235,20 @@ class SALA_PT_pontos_na_janela(bpy.types.Panel):
         desenhar_controles(self.layout, contexto)
 
 
-UNIDADES = {"pontos_na_janela": "PERCENTAGE", "pontos_fora_do_foco": "PERCENTAGE", "raio_do_foco_m": "NONE"}
+UNIDADES = {PONTOS: "PERCENTAGE", "pontos_fora_do_foco": "PERCENTAGE", "raio_do_foco_m": "NONE"}
 CLASSES = (SALA_PT_pontos_na_janela,)
 HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar),
             (bpy.app.handlers.load_post, _ao_abrir))
 
 
 def definicoes(ao_mudar: Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None) -> dict[str, Propriedade]:
-    """Os controles que o artista escolhe e o arquivo guarda (sem a trava do foco), com nome, limites e partida do dados.json."""
-    return {nome: bpy.props.IntProperty(name=c.nome, subtype=UNIDADES[nome], default=c.partida, min=c.minimo, max=c.maximo,
-                                        step=c.passo, update=ao_mudar, description=c.descricao + LEVE.fim_da_descricao)
-            for nome, c in CONTROLES.items()}
+    """O botão e os controles que o artista escolhe e o arquivo guarda (sem a trava do foco), com nome, limites e partida do
+    dados.json."""
+    botao = LEVE.botao_dos_pontos
+    return {BOTAO: bpy.props.BoolProperty(name=botao.nome, description=botao.descricao, default=botao.partida, update=ao_mudar),
+            **{nome: bpy.props.IntProperty(name=c.nome, subtype=UNIDADES[nome], default=c.partida, min=c.minimo, max=c.maximo,
+                                           step=c.passo, update=ao_mudar, description=c.descricao + LEVE.fim_da_descricao)
+               for nome, c in CONTROLES.items()}}
 
 
 def register() -> None:
@@ -240,7 +271,7 @@ def unregister() -> None:
         lista.remove(funcao)
     gravar_nas_cenas({})
     del bpy.types.WindowManager.travar_foco
-    for nome in CONTROLES:
+    for nome in NO_ARQUIVO:
         delattr(bpy.types.WindowManager, nome)
     for classe in reversed(CLASSES):
         bpy.utils.unregister_class(classe)
