@@ -1,7 +1,7 @@
 import importlib.util
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("marca_do_modo_leve", Path(__file__).parent / "complemento" / "marca_do_modo_leve.py")
+_spec = importlib.util.spec_from_file_location("marca_do_modo_leve", Path(__file__).parent.parent / "marca_do_modo_leve.py")
 assert _spec is not None and _spec.loader is not None
 marca = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(marca)

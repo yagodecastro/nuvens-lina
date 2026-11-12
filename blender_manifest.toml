@@ -20,5 +20,12 @@ files = "Grava as imagens das cinco câmeras que o visor junta"
 paths_exclude_pattern = [
   "__pycache__/",
   "/.git/",
+  "/.git",
   "/*.zip",
+  "/testes/",
+  "/README.md",
+  "/pytest.ini",
+  "/.gitignore",
+  "/.pytest_cache/",
+  "/.ruff_cache/",
 ]

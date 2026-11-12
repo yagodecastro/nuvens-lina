@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-_spec = importlib.util.spec_from_file_location("marcadores", Path(__file__).parent / "complemento" / "marcadores.py")
+_spec = importlib.util.spec_from_file_location("marcadores", Path(__file__).parent.parent / "marcadores.py")
 assert _spec is not None and _spec.loader is not None
 marcadores = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(marcadores)

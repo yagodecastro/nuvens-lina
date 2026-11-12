@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-_spec = importlib.util.spec_from_file_location("vizinhanca", Path(__file__).parent / "complemento" / "vizinhanca.py")
+_spec = importlib.util.spec_from_file_location("vizinhanca", Path(__file__).parent.parent / "vizinhanca.py")
 assert _spec is not None and _spec.loader is not None
 vizinhanca = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(vizinhanca)
