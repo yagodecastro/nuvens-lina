@@ -1,7 +1,8 @@
 """Modo leve: as nuvens desenhadas direto pela placa de vídeo, só na janela.
 
-O botão *Modo leve* (cabeçalho da 3D View e aba Sala, desligado ao começar) reúne os *Pontos na janela* (`leve.py`, no menu
-ao lado do botão) e o desenho pela placa (`desenho_na_placa.py`). O botão e os controles ficam no Window Manager, e a escolha
+O botão *Modo leve* (cabeçalho da 3D View e aba Sala, desligado ao começar) troca o jeito de desenhar: as peças vão pela
+placa (`desenho_na_placa.py`). Os *Pontos na janela* (`leve.py`), que mudam quantos pontos a janela mostra, ficam no menu ao
+lado do botão, e o botão deles fica logo depois, no cabeçalho; os dois são independentes. O botão e os controles ficam no Window Manager, e a escolha
 do artista vai também para o `.blend` (`opcoes.py`): ao abrir o arquivo, o Modo leve religa se estava ligado. O que o
 complemento muda nas peças não vai: é devolvido antes de salvar. O render (F12, `render.py`, Renderizar a fita) nunca muda:
 lá só vale o Geometry Nodes, com todos os efeitos.
@@ -654,6 +655,7 @@ def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
     linha = menu.layout.row(align=True)
     linha.prop(contexto.window_manager, PROPRIEDADE_DO_BOTAO, toggle=True, text=PLACA.nome_do_botao)
     linha.popover(panel=SALA_PT_modo_leve_menu.__name__, text="")
+    leve.desenhar_no_cabecalho(menu.layout.row(align=True), contexto)
 
 
 def _desenhar_o_selo() -> None:

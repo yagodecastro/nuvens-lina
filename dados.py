@@ -71,6 +71,16 @@ class Controle:
 
 
 @dataclass(frozen=True)
+class BotaoDosPontos:
+    """O botão que liga e desliga os Pontos na janela; desligado, a janela mostra as peças inteiras."""
+    nome: str
+    descricao: str
+    icone: str
+    partida: bool
+    rotulo_no_cabecalho: str          # com {porcentagem}, a parte em uso
+
+
+@dataclass(frozen=True)
 class ModoLeve:
     propriedade_da_cena: str          # a fração perto da vista; as outras ficam em propriedades_da_cena
     nome_do_no: str
@@ -89,6 +99,7 @@ class ModoLeve:
     espera_do_foco_s: float
     rotulo_no_cabecalho: str
     raio_da_selecao_px: int           # o quadrado lido em volta do mouse na seleção por clique do Modo leve
+    botao_dos_pontos: BotaoDosPontos
 
 
 @dataclass(frozen=True)
@@ -210,6 +221,14 @@ def _controle(t: dict) -> Controle:
     return c
 
 
+def _botao_dos_pontos(t: dict) -> BotaoDosPontos:
+    botao = BotaoDosPontos(str(t["nome"]), str(t["descricao"]), str(t["icone"]), bool(t["partida"]),
+                           str(t["rotulo_no_cabecalho"]))
+    if "{porcentagem}" not in botao.rotulo_no_cabecalho:
+        raise ValueError(f"modo_leve.botao_dos_pontos.rotulo_no_cabecalho precisa de {{porcentagem}}; veio {botao.rotulo_no_cabecalho!r}")
+    return botao
+
+
 def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     m = _tabela(arquivo)["modo_leve"]
     propriedades = {str(k): str(v) for k, v in m["propriedades_da_cena"].items()}
@@ -221,7 +240,7 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
                     str(m["nome_da_trava"]), str(m["descricao_da_trava"]), str(m["fim_da_descricao"]),
                     float(m["faixa_de_transicao_m"]), propriedades, float(m["sem_limite_m"]),
                     float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]), str(m["rotulo_no_cabecalho"]),
-                    int(m["raio_da_selecao_px"]))
+                    int(m["raio_da_selecao_px"]), _botao_dos_pontos(m["botao_dos_pontos"]))
     if leve.pontos.minimo < 1 or leve.pontos.maximo != 100 or leve.pontos_fora_do_foco.maximo > 100:
         raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100, e os Pontos fora do foco até 100 no máximo")
     if leve.raio_do_foco_m.minimo != 0 or leve.faixa_de_transicao_m <= 0 or leve.intervalo_do_foco_s <= 0:

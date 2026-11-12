@@ -13,7 +13,7 @@ já usado no mesmo quadro estragaria os pedidos anteriores. Cada ponto é um dis
 céu (luz difusa, sem sombra nem névoa: é uma prévia). Os efeitos entram pelo contrato de `efeitos_na_placa`.
 
 Peça fora do campo de visão não é desenhada. Os pontos desenhados de cada peça são o prefixo da ordem sorteada, na parte que a
-janela pede (`Pontos na janela` e `Pontos no render (%)`, a menor), e a soma das peças à vista respeita o teto de pontos.
+janela pede (`Pontos na janela`, se o botão deles está ligado, e `Pontos no render (%)`, a menor), e a soma das peças à vista respeita o teto de pontos.
 """
 import zlib
 from dataclasses import dataclass, field
@@ -33,6 +33,7 @@ PROPRIEDADE_DO_TETO = "modo_leve_teto_de_pontos"
 PROPRIEDADE_DA_ESCALA = "modo_leve_escala_do_ponto"
 PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
 PROPRIEDADE_DOS_PONTOS_NA_JANELA = "pontos_na_janela"   # leve.py
+PROPRIEDADE_DO_BOTAO_DOS_PONTOS = "pontos_na_janela_ligados"   # leve.py; desligado, a placa não reduz
 
 
 @dataclass(frozen=True)
@@ -416,7 +417,8 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     escala_do_ponto = getattr(gerenciador, PROPRIEDADE_DA_ESCALA)
     teto = int(getattr(gerenciador, PROPRIEDADE_DO_TETO) * 1_000_000)
     com_luz = bool(getattr(gerenciador, PROPRIEDADE_DA_LUZ)) and not selecao
-    da_janela = getattr(gerenciador, PROPRIEDADE_DOS_PONTOS_NA_JANELA) / 100
+    da_janela = getattr(gerenciador, PROPRIEDADE_DOS_PONTOS_NA_JANELA) / 100 \
+        if getattr(gerenciador, PROPRIEDADE_DO_BOTAO_DOS_PONTOS) else 1.0
 
     campo = campo_de_visao.planos_do_campo(np.asarray(vista.matriz_de_projecao @ vista.matriz_da_vista, np.float64))
     recortes = np.array(vista.planos_de_recorte, np.float64).reshape(-1, 4)
