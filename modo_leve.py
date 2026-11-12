@@ -1,9 +1,10 @@
-"""Modo leve: as nuvens desenhadas direto pela placa de vídeo, só na janela e só na sessão do artista.
+"""Modo leve: as nuvens desenhadas direto pela placa de vídeo, só na janela.
 
 O botão *Modo leve* (cabeçalho da 3D View e aba Sala, desligado ao começar) reúne os *Pontos na janela* (`leve.py`, no menu
-ao lado do botão) e o desenho pela placa (`desenho_na_placa.py`). Nada vai para o `.blend`: o botão e os controles ficam no
-Window Manager, e o que o complemento muda nas peças é devolvido antes de salvar. O render (F12, `render.py`, Renderizar a
-fita) nunca muda: lá só vale o Geometry Nodes, com todos os efeitos.
+ao lado do botão) e o desenho pela placa (`desenho_na_placa.py`). O botão e os controles ficam no Window Manager, e a escolha
+do artista vai também para o `.blend` (`opcoes.py`): ao abrir o arquivo, o Modo leve religa se estava ligado. O que o
+complemento muda nas peças não vai: é devolvido antes de salvar. O render (F12, `render.py`, Renderizar a fita) nunca muda:
+lá só vale o Geometry Nodes, com todos os efeitos.
 
 Cada peça (objeto com o modificador "Pontos da nuvem") é classificada:
 - só com o "Pontos da nuvem" ligado na janela: vai para a placa, depois de enviada;
@@ -28,6 +29,7 @@ complemento. Depois de desfazer ou refazer (`undo_post`, `redo_post`) as referê
 buscados de novo, e o que o desfazer voltou é aplicado outra vez, senão a peça sairia duas vezes.
 """
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import blf
@@ -35,11 +37,13 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
-from . import ao_vivo, desenho_na_placa, leve, selecao_na_placa
+from . import ao_vivo, desenho_na_placa, leve, opcoes, selecao_na_placa
 from .desenho_na_placa import Entrada
+from .opcoes import Propriedade
 
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
+CONTROLES = (desenho_na_placa.PROPRIEDADE_DO_TETO, desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ)
 
 
 @dataclass
@@ -72,8 +76,6 @@ class _Estado:
 _M = _Estado(pecas={})
 # O "Outline Selected" de cada 3D View, como o artista o deixou, enquanto o complemento o desliga (ver `_contorno_do_blender`).
 _contorno_guardado: dict[int, bool] = {}
-# O Window Manager volta ao padrão quando outro arquivo é aberto; a sessão guarda os valores para devolvê-los.
-_na_sessao: dict[str, object] = {}
 _identificadores: dict[str, dict[str, str]] = {}   # grupo de nós -> nome da entrada -> identificador no modificador
 _desenhos: list[tuple[type, object]] = []
 
@@ -400,9 +402,10 @@ def _depois_de_salvar(_arquivo: str, _grafo: object = None) -> None:
 @bpy.app.handlers.persistent
 def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     """Os objetos do arquivo anterior morreram. Se este é o mesmo arquivo (reverter, recuperar o salvamento automático), as
-    peças que parecem ter sido aplicadas por nós voltam ao Geometry Nodes; depois recomeça do zero, se o Modo leve estava
-    ligado."""
-    ligado_antes = bool(_na_sessao.get(PROPRIEDADE_DO_BOTAO))
+    peças que parecem ter sido aplicadas por nós voltam ao Geometry Nodes; depois os controles voltam ao que o arquivo guarda
+    (os valores de partida, num arquivo de antes) e o Modo leve recomeça do zero, se o arquivo o guarda ligado."""
+    escolhas = opcoes.ler(bpy.context.scene, (PROPRIEDADE_DO_BOTAO, *CONTROLES))
+    ligado = bool(escolhas.pop(PROPRIEDADE_DO_BOTAO))
     _contorno_guardado.clear()   # as 3D Views do arquivo anterior morreram; o arquivo novo traz o valor salvo
     objetos = _objetos_pelo_nome()
     for peca in _M.pecas.values():
@@ -419,15 +422,13 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     _tirar_handlers()
     _M.ligado = False
     gerenciador = bpy.context.window_manager
-    for nome, valor in _na_sessao.items():
-        if getattr(gerenciador, nome) != valor and nome != PROPRIEDADE_DO_BOTAO:
+    for nome, valor in escolhas.items():
+        if getattr(gerenciador, nome) != valor:
             setattr(gerenciador, nome, valor)
-    if not ligado_antes:
-        return
-    if getattr(gerenciador, PROPRIEDADE_DO_BOTAO):
+    if getattr(gerenciador, PROPRIEDADE_DO_BOTAO) != ligado:
+        setattr(gerenciador, PROPRIEDADE_DO_BOTAO, ligado)   # o update liga ou só guarda o desligado
+    elif ligado:
         _comecar()
-    else:
-        setattr(gerenciador, PROPRIEDADE_DO_BOTAO, True)   # o update liga
 
 
 HANDLERS_DA_JANELA = ((bpy.app.handlers.depsgraph_update_post, _ao_mudar), (bpy.app.handlers.frame_change_post, _ao_mudar_o_quadro),
@@ -479,7 +480,7 @@ def _parar() -> None:
 
 
 def _ao_mudar_o_botao(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
-    _guardar_na_sessao(gerenciador)
+    opcoes.guardar(gerenciador, (PROPRIEDADE_DO_BOTAO,))
     ligado = bool(getattr(gerenciador, PROPRIEDADE_DO_BOTAO))
     if ligado and not _M.ligado:
         _comecar()
@@ -488,14 +489,8 @@ def _ao_mudar_o_botao(gerenciador: bpy.types.WindowManager, _contexto: bpy.types
 
 
 def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
-    _guardar_na_sessao(gerenciador)
+    opcoes.guardar(gerenciador, CONTROLES)
     _redesenhar()
-
-
-def _guardar_na_sessao(gerenciador: bpy.types.WindowManager) -> None:
-    for nome in (PROPRIEDADE_DO_BOTAO, desenho_na_placa.PROPRIEDADE_DO_TETO, desenho_na_placa.PROPRIEDADE_DA_ESCALA,
-                 desenho_na_placa.PROPRIEDADE_DA_LUZ):
-        _na_sessao[nome] = getattr(gerenciador, nome)
 
 
 # ---- a interface ----
@@ -632,21 +627,31 @@ def registrar_o_painel_da_aba() -> None:
     bpy.utils.register_class(SALA_PT_modo_leve)
 
 
+Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
+
+
+def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict[str, Propriedade]:
+    """O botão e os controles do Modo leve, que o artista escolhe e o arquivo guarda, com nomes e partida do dados.json."""
+    teto, escala = PLACA.teto_de_pontos, PLACA.escala_do_ponto
+    return {
+        PROPRIEDADE_DO_BOTAO: bpy.props.BoolProperty(name=PLACA.nome_do_botao, description=PLACA.descricao_do_botao,
+                                                     default=False, update=ao_mudar_o_botao),
+        desenho_na_placa.PROPRIEDADE_DO_TETO: bpy.props.IntProperty(
+            name=teto.nome, description=teto.descricao, default=int(teto.partida), min=int(teto.minimo), max=int(teto.maximo),
+            update=ao_mudar_um_controle),
+        desenho_na_placa.PROPRIEDADE_DA_ESCALA: bpy.props.FloatProperty(
+            name=escala.nome, description=escala.descricao, default=escala.partida, min=escala.minimo, max=escala.maximo,
+            update=ao_mudar_um_controle),
+        desenho_na_placa.PROPRIEDADE_DA_LUZ: bpy.props.BoolProperty(
+            name=PLACA.nome_da_luz, description=PLACA.descricao_da_luz, default=True, update=ao_mudar_um_controle),
+    }
+
+
 def register() -> None:
     for classe in CLASSES:
         bpy.utils.register_class(classe)
-    teto, escala = PLACA.teto_de_pontos, PLACA.escala_do_ponto
-    wm = bpy.types.WindowManager
-    setattr(wm, PROPRIEDADE_DO_BOTAO, bpy.props.BoolProperty(name=PLACA.nome_do_botao, description=PLACA.descricao_do_botao,
-                                                              default=False, update=_ao_mudar_o_botao))
-    setattr(wm, desenho_na_placa.PROPRIEDADE_DO_TETO, bpy.props.IntProperty(
-        name=teto.nome, description=teto.descricao, default=int(teto.partida), min=int(teto.minimo), max=int(teto.maximo),
-        update=_ao_mudar_um_controle))
-    setattr(wm, desenho_na_placa.PROPRIEDADE_DA_ESCALA, bpy.props.FloatProperty(
-        name=escala.nome, description=escala.descricao, default=escala.partida, min=escala.minimo, max=escala.maximo,
-        update=_ao_mudar_um_controle))
-    setattr(wm, desenho_na_placa.PROPRIEDADE_DA_LUZ, bpy.props.BoolProperty(
-        name=PLACA.nome_da_luz, description=PLACA.descricao_da_luz, default=True, update=_ao_mudar_um_controle))
+    for nome, definicao in definicoes(_ao_mudar_o_botao, _ao_mudar_um_controle).items():
+        setattr(bpy.types.WindowManager, nome, definicao)
     _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_na_vista, (), "WINDOW", "POST_VIEW")))
     _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_o_selo, (), "WINDOW", "POST_PIXEL")))
     _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_o_contorno, (), "WINDOW", "POST_PIXEL")))
@@ -664,10 +669,8 @@ def unregister() -> None:
     for espaco, desenho in _desenhos:
         espaco.draw_handler_remove(desenho, "WINDOW")
     _desenhos.clear()
-    for nome in (PROPRIEDADE_DO_BOTAO, desenho_na_placa.PROPRIEDADE_DO_TETO, desenho_na_placa.PROPRIEDADE_DA_ESCALA,
-                 desenho_na_placa.PROPRIEDADE_DA_LUZ):
+    for nome in (PROPRIEDADE_DO_BOTAO, *CONTROLES):
         delattr(bpy.types.WindowManager, nome)
     for classe in reversed(CLASSES):
         bpy.utils.unregister_class(classe)
     bpy.utils.unregister_class(SALA_PT_modo_leve)
-    _na_sessao.clear()
