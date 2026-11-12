@@ -9,14 +9,17 @@ botão Modo leve (`modo_leve.py`), no cabeçalho da 3D View:
 - Pontos fora do foco (%): além do raio, a parte desce, suave, numa faixa de `faixa_de_transicao_m`, até esse valor, que
   nunca passa dos Pontos na janela; em 0, só o foco aparece.
 - Travar foco: congela o foco onde está, para o artista se afastar e olhar o mesmo lugar de longe.
+- Foco da vista (`foco_da_vista`): "Foco no centro" (de partida) ou "Foco no olho".
 - O botão dos Pontos na janela (`botao_dos_pontos`), também no cabeçalho, ao lado do Modo leve, com a parte em uso no
   rótulo: desligado, nada vai para a cena e a placa do Modo leve não reduz (as peças aparecem inteiras, como em 100% sem
   foco); os três controles acima ficam como estão e voltam a valer ao religar. Não depende do Modo leve.
 
-O foco é o centro em torno do qual a vista gira (`view_location`), não o olho, a câmera da cena ou as da sala. Vale a 3D View
-em que o artista mexeu por último. O grupo "Pontos da nuvem" não sabe onde ela está: um timer lê o
-centro a cada `intervalo_do_foco_s` e, quando ele mudou e ficou parado por `espera_do_foco_s`, grava-o na cena. Girar a vista
-não muda o centro, e nada é refeito; arrastá-la para o lado, Frame Selected ou zoom ao ponto refazem as peças quando ela para.
+O foco é o centro em torno do qual a vista gira (`view_location`) ou, com "Foco no olho", o olho, o lugar de onde a vista olha
+(com a vista pela câmera, a câmera da cena ou a local da vista); nunca as câmeras da sala. Vale a 3D View em que o artista mexeu
+por último. O grupo "Pontos da nuvem" não sabe onde ela está: um timer lê o foco a cada `intervalo_do_foco_s` e, quando ele
+mudou e ficou parado por `espera_do_foco_s`, grava-o na cena. No centro, girar a vista não muda o foco, e nada é refeito;
+arrastá-la para o lado, Frame Selected ou zoom ao ponto refazem as peças quando ela para. No olho, qualquer movimento da vista
+o muda, também o voo e a caminhada (Shift+F).
 
 Os valores vão para propriedades da cena (`propriedade_da_cena` e `propriedades_da_cena`), que o grupo de cada peça lê por
 drivers (pontos.reduzir_na_janela, no nuvens-blender). Assim o complemento não mexe na peça, que chega vinculada da
@@ -42,7 +45,8 @@ PROPRIEDADES = LEVE.propriedades_da_cena
 TODAS = (LEVE.propriedade_da_cena, *PROPRIEDADES.values())
 CONTROLES = {PONTOS: LEVE.pontos, "raio_do_foco_m": LEVE.raio_do_foco_m,
              "pontos_fora_do_foco": LEVE.pontos_fora_do_foco}
-NO_ARQUIVO = (BOTAO, *CONTROLES)   # o que o arquivo guarda (opcoes.py)
+FOCO_DA_VISTA = "foco_da_vista"
+NO_ARQUIVO = (BOTAO, *CONTROLES, FOCO_DA_VISTA)   # o que o arquivo guarda (opcoes.py)
 
 
 def redesenhar() -> None:
@@ -57,7 +61,7 @@ def grupos_com_modo_leve() -> list[bpy.types.NodeTree]:
     return [g for g in bpy.data.node_groups if g.bl_idname == "GeometryNodeTree" and LEVE.nome_do_no in g.nodes]
 
 
-# O foco gravado na cena, o último centro lido e desde quando ele está parado, a 3D View em que o artista mexeu por último e
+# O foco gravado na cena, o último foco lido e desde quando ele está parado, a 3D View em que o artista mexeu por último e
 # a última vista de cada 3D View, para saber em qual ele mexeu.
 _foco: dict = {"gravado": None, "lido": None, "desde": 0.0, "area": None, "vistas": {}}
 
@@ -66,8 +70,19 @@ def _vistas_3d() -> list[bpy.types.Area]:
     return [area for janela in bpy.context.window_manager.windows for area in janela.screen.areas if area.type == "VIEW_3D"]
 
 
-def centro_da_vista() -> Vector | None:
-    """O centro da 3D View em que o artista mexeu por último (a maior, se ele não mexeu em nenhuma); None sem 3D View."""
+def _olho(espaco: bpy.types.SpaceView3D) -> Vector:
+    """De onde a vista olha; com a vista pela câmera, a posição da câmera (a local da vista, se ela usa uma)."""
+    vista = espaco.region_3d
+    if vista.view_perspective == "CAMERA":
+        camera = espaco.camera if espaco.use_local_camera else bpy.context.scene.camera
+        if camera is not None:
+            return camera.matrix_world.translation.copy()
+    return vista.view_matrix.inverted().translation.copy()
+
+
+def foco_da_vista(de_onde: str) -> Vector | None:
+    """O foco da 3D View em que o artista mexeu por último (a maior, se ele não mexeu em nenhuma): o centro em torno do qual
+    ela gira (`centro`) ou o olho (`olho`); None sem 3D View."""
     areas = _vistas_3d()
     if not areas:
         return None
@@ -80,7 +95,10 @@ def centro_da_vista() -> Vector | None:
     escolhida = next((a for a in areas if a.as_pointer() == _foco["area"]), None)
     if escolhida is None:
         escolhida = max(areas, key=lambda a: a.width * a.height)
-    return escolhida.spaces.active.region_3d.view_location.copy()
+    espaco = escolhida.spaces.active
+    if de_onde == "olho":
+        return _olho(espaco)
+    return espaco.region_3d.view_location.copy()
 
 
 def valores(gerenciador: bpy.types.WindowManager) -> dict[str, float | list[float]]:
@@ -91,7 +109,7 @@ def valores(gerenciador: bpy.types.WindowManager) -> dict[str, float | list[floa
     if gerenciador.raio_do_foco_m <= 0:
         return {} if geral >= 1 else {LEVE.propriedade_da_cena: geral}
     if _foco["gravado"] is None:
-        _foco["gravado"] = centro_da_vista()
+        _foco["gravado"] = foco_da_vista(getattr(gerenciador, FOCO_DA_VISTA))
     if _foco["gravado"] is None:
         return {LEVE.propriedade_da_cena: geral}
     raio = float(gerenciador.raio_do_foco_m)
@@ -139,15 +157,15 @@ def _seguir_o_foco() -> float:
     gerenciador = bpy.context.window_manager
     if gerenciador is None or not getattr(gerenciador, BOTAO) or gerenciador.raio_do_foco_m <= 0 or gerenciador.travar_foco:
         return LEVE.intervalo_do_foco_s
-    centro = centro_da_vista()
-    if centro is None:
+    foco = foco_da_vista(getattr(gerenciador, FOCO_DA_VISTA))
+    if foco is None:
         return LEVE.intervalo_do_foco_s
     instante = time.monotonic()
-    if _foco["lido"] is None or _foco["lido"] != centro:
-        _foco["lido"], _foco["desde"] = centro, instante
+    if _foco["lido"] is None or _foco["lido"] != foco:
+        _foco["lido"], _foco["desde"] = foco, instante
     parado = instante - _foco["desde"] >= LEVE.espera_do_foco_s
-    if parado and _foco["gravado"] != centro:
-        _foco["gravado"] = centro
+    if parado and _foco["gravado"] != foco:
+        _foco["gravado"] = foco
         aplicar()
     return LEVE.intervalo_do_foco_s
 
@@ -215,6 +233,7 @@ def desenhar_controles(layout: bpy.types.UILayout, contexto: bpy.types.Context) 
     coluna = layout.column()
     coluna.active = ligado
     coluna.prop(gerenciador, "pontos_fora_do_foco", slider=True)
+    coluna.row(align=True).prop(gerenciador, FOCO_DA_VISTA, expand=True)
     coluna.prop(gerenciador, "travar_foco", icon="LOCKED" if gerenciador.travar_foco else "UNLOCKED")
     if not ligado:
         layout.label(text="Foco desligado: raio 0", icon="INFO")
@@ -244,8 +263,11 @@ HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.sav
 def definicoes(ao_mudar: Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None) -> dict[str, Propriedade]:
     """O botão e os controles que o artista escolhe e o arquivo guarda (sem a trava do foco), com nome, limites e partida do
     dados.json."""
-    botao = LEVE.botao_dos_pontos
+    botao, foco = LEVE.botao_dos_pontos, LEVE.foco_da_vista
     return {BOTAO: bpy.props.BoolProperty(name=botao.nome, description=botao.descricao, default=botao.partida, update=ao_mudar),
+            FOCO_DA_VISTA: bpy.props.EnumProperty(
+                name=foco.nome, description=foco.descricao, default=foco.partida, update=ao_mudar,
+                items=[(chave, rotulo, foco.descricao) for chave, rotulo in foco.rotulos.items()]),
             **{nome: bpy.props.IntProperty(name=c.nome, subtype=UNIDADES[nome], default=c.partida, min=c.minimo, max=c.maximo,
                                            step=c.passo, update=ao_mudar, description=c.descricao + LEVE.fim_da_descricao)
                for nome, c in CONTROLES.items()}}
