@@ -40,7 +40,6 @@ PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
 PROPRIEDADE_DA_CHEIA = "modo_leve_cheia_ate_m"
 PROPRIEDADE_DA_PARTE_MINIMA = "modo_leve_parte_minima"
 PROPRIEDADE_DOS_PONTOS_NA_JANELA = "pontos_na_janela"   # leve.py
-PROPRIEDADE_DO_BOTAO_DOS_PONTOS = "pontos_na_janela_ligados"   # leve.py; desligado, a placa não reduz
 
 
 @dataclass(frozen=True)
@@ -142,7 +141,7 @@ struct Parametros {{
   vec4 numero;       // a cor do número da peça, na seleção; a cor do contorno, no contorno
   vec4 ambiente;     // rgb: o céu, linear
   vec4 cima;         // xyz: o zênite, nas coordenadas da vista
-  vec4 densidade;    // x: cheia até (m); y: parte mínima; z: parte da janela
+  vec4 densidade;    // x: cheia até (m); y: parte mínima; z: a parte da peça (Pontos no render)
   vec4 luzes[{2 * PLACA.luzes_maximas}];   // por luz: [xyz posição ou direção na vista, w 1 se é sol], [rgb cor vezes força]
   vec4 planos[{PLACA.planos_maximos}];
 }};
@@ -460,14 +459,6 @@ def pela_distancia() -> tuple[float, float]:
     return float(getattr(gerenciador, PROPRIEDADE_DA_CHEIA)), float(getattr(gerenciador, PROPRIEDADE_DA_PARTE_MINIMA)) / 100
 
 
-def parte_da_janela() -> float:
-    """A parte que os Pontos na janela pedem (1 com o botão deles desligado)."""
-    gerenciador = bpy.context.window_manager
-    if not getattr(gerenciador, PROPRIEDADE_DO_BOTAO_DOS_PONTOS):
-        return 1.0
-    return getattr(gerenciador, PROPRIEDADE_DOS_PONTOS_NA_JANELA) / 100
-
-
 def ambiente_da_cena(cena: bpy.types.Scene) -> tuple[float, float, float] | None:
     """O céu que ilumina: a cor vezes a força do nó Background mais claro do mundo; a cor do mundo sem nós; None sem mundo."""
     mundo = cena.world
@@ -526,7 +517,7 @@ def _luz_e_ceu(matriz_da_vista: Matrix) -> tuple[list[Luz], np.ndarray]:
 
 
 def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: float, selecao: bool, numero: int,
-                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool, parte_da_janela: float, contorno: bool = False) -> np.ndarray:
+                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool, fracao: float, contorno: bool = False) -> np.ndarray:
     v = np.zeros(_FLOATS_DOS_PARAMETROS, np.float32)
     v[_VISTA:_VISTA + 16] = np.asarray(vista.matriz_da_vista, np.float32).T.ravel()
     v[_PROJECAO:_PROJECAO + 16] = np.asarray(vista.matriz_de_projecao, np.float32).T.ravel()
@@ -539,7 +530,7 @@ def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: f
     v[_NUMERO:_NUMERO + 4] = PLACA.contorno.cor if contorno else campo_de_visao.numero_em_cor(numero) if selecao else (0.0, 0.0, 0.0, 0.0)
     v[_AMBIENTE:_AMBIENTE + 4] = (*ambiente, 0.0)
     v[_CIMA:_CIMA + 4] = (*(vista.matriz_da_vista.to_3x3() @ ZENITE), 0.0)
-    v[_DENSIDADE:_DENSIDADE + 4] = (*pela_distancia(), parte_da_janela, 0.0)
+    v[_DENSIDADE:_DENSIDADE + 4] = (*pela_distancia(), fracao, 0.0)
     for i, (onde, cor) in enumerate(luzes):
         v[_LUZES + 8 * i:_LUZES + 8 * i + 4] = onde
         v[_LUZES + 8 * i + 4:_LUZES + 8 * i + 8] = cor
@@ -568,7 +559,6 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     gerenciador = bpy.context.window_manager
     escala_do_ponto = getattr(gerenciador, PROPRIEDADE_DA_ESCALA)
     com_luz = bool(getattr(gerenciador, PROPRIEDADE_DA_LUZ)) and not selecao
-    da_janela = parte_da_janela()
 
     campo = campo_de_visao.planos_do_campo(np.asarray(vista.matriz_de_projecao @ vista.matriz_da_vista, np.float64))
     recortes = np.array(vista.planos_de_recorte, np.float64).reshape(-1, 4)
@@ -588,7 +578,7 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         if campo_de_visao.caixa_fora(planos, cantos):
             continue
         parte = campo_de_visao.parte_pela_distancia(campo_de_visao.distancia_ate_a_caixa(olho, cantos), cheia,
-                                                    minima) * min(entrada.fracao, da_janela)
+                                                    minima) * entrada.fracao
         quantos = min(campo_de_visao.pontos_ate(c.acumulado, parte), c.enviados)
         c.usada_em = agora
         a_desenhar.append((numero, entrada, c, modelo, max(quantos, 1)))
@@ -606,7 +596,7 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         for numero, entrada, c, modelo, quantos in a_desenhar:
             raio = entrada.tamanho_cm / 200 * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
             parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz,
-                                     min(entrada.fracao, da_janela), silhueta)
+                                     entrada.fracao, silhueta)
             _E.shader.uniform_block("parametros", _ubo_do_anel("parametros", parametros))
             _E.shader.uniform_block("efeitos", _ubo_do_anel("efeitos", _valores_dos_efeitos(entrada.objeto)))
             _E.proximo_do_anel += 1
