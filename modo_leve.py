@@ -58,7 +58,8 @@ from .opcoes import Propriedade
 
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
-CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ)
+CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
+             desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA)
 
 
 @dataclass
@@ -431,7 +432,7 @@ def _pontos_pedidos(peca: Peca, olhos: list[np.ndarray], da_janela: float) -> in
         return 0
     cantos = campo_de_visao.cantos_da_caixa(caixa[0], caixa[1], np.asarray(peca.objeto.matrix_world, np.float64))
     perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos) * pd.antecipacao
-    parte = campo_de_visao.parte_pela_distancia(perto, pd.cheia_ate_m, pd.parte_minima) * min(peca.fracao, da_janela)
+    parte = campo_de_visao.parte_pela_distancia(perto, *desenho_na_placa.pela_distancia()) * min(peca.fracao, da_janela)
     return max(desenho_na_placa.pontos_pedidos(peca.nome, parte), 1)
 
 
@@ -723,6 +724,8 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     coluna = layout.column()
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_ESCALA)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_LUZ)
+    coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_CHEIA)
+    coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA)
     caixa = layout.box().column(align=True)
     for linha in (PLACA.painel.aviso_do_modo, PLACA.painel.aviso_da_luz):
         _texto_em_linhas(caixa, linha)
@@ -869,7 +872,7 @@ Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
 
 def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict[str, Propriedade]:
     """O botão e os controles do Modo leve, que o artista escolhe e o arquivo guarda, com nomes e partida do dados.json."""
-    escala = PLACA.escala_do_ponto
+    escala, cheia, minima = PLACA.escala_do_ponto, PLACA.pela_distancia.cheia_ate_m, PLACA.pela_distancia.parte_minima
     return {
         PROPRIEDADE_DO_BOTAO: bpy.props.BoolProperty(name=PLACA.nome_do_botao, description=PLACA.descricao_do_botao,
                                                      default=False, update=ao_mudar_o_botao),
@@ -878,6 +881,12 @@ def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict
             update=ao_mudar_um_controle),
         desenho_na_placa.PROPRIEDADE_DA_LUZ: bpy.props.BoolProperty(
             name=PLACA.nome_da_luz, description=PLACA.descricao_da_luz, default=True, update=ao_mudar_um_controle),
+        desenho_na_placa.PROPRIEDADE_DA_CHEIA: bpy.props.FloatProperty(
+            name=cheia.nome, description=cheia.descricao, default=cheia.partida, min=cheia.minimo, max=cheia.maximo,
+            unit="LENGTH", update=ao_mudar_um_controle),
+        desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA: bpy.props.FloatProperty(
+            name=minima.nome, description=minima.descricao, default=minima.partida, min=minima.minimo, max=minima.maximo,
+            update=ao_mudar_um_controle),
     }
 
 

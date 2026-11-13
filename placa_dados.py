@@ -62,8 +62,8 @@ class LuzDePartida:
 
 @dataclass(frozen=True)
 class PelaDistancia:
-    cheia_ate_m: float
-    parte_minima: float
+    cheia_ate_m: Controle         # em metros; o valor em uso é o do painel (`desenho_na_placa.pela_distancia`)
+    parte_minima: Controle        # em porcentagem
     antecipacao: float          # de 0 a 1: a peça recebe os pontos que o olho pediria a esta fração da distância
     pontos_por_envio: int
 
@@ -124,7 +124,7 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     resultado = Placa(
         str(p["nome_do_grupo"]), str(p["atributo_da_cor"]), str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
         str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]),
-        str(p["com_luz"]["descricao"]), PelaDistancia(float(d["cheia_ate_m"]), float(d["parte_minima"]), float(d["antecipacao"]),
+        str(p["com_luz"]["descricao"]), PelaDistancia(_controle(d["cheia_ate_m"]), _controle(d["parte_minima"]), float(d["antecipacao"]),
                       int(d["pontos_por_envio"])), int(memoria.get(sistema, memoria["padrao"])),
         float(p["intervalo_da_carga_s"]), float(p["espera_pelo_preparo_s"]), float(p["intervalo_ao_desligar_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
         int(p["planos_maximos"]), int(p["ubos_em_anel"]),
@@ -145,8 +145,10 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     if resultado.contorno.raio_px < 1 or resultado.contorno.vao_px < 1:
         raise ValueError("modo_leve.placa.contorno: raio_px e vao_px precisam ser pelo menos 1")
     pd = resultado.pela_distancia
-    if not 0 < pd.antecipacao <= 1 or pd.pontos_por_envio < 1 or not 0 < pd.parte_minima <= 1:
-        raise ValueError("modo_leve.placa.pela_distancia: antecipação e parte mínima entre 0 e 1, e pelo menos um ponto por envio")
+    if not 0 < pd.antecipacao <= 1 or pd.pontos_por_envio < 1 or pd.cheia_ate_m.minimo <= 0 \
+            or not 0 < pd.parte_minima.minimo <= pd.parte_minima.maximo <= 100:
+        raise ValueError("modo_leve.placa.pela_distancia: antecipação entre 0 e 1, pelo menos um ponto por envio, distância positiva "
+                         "e parte mínima entre 0 e 100%")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
         raise ValueError("modo_leve.placa: o ponto mínimo na tela precisa ser positivo e não passar do máximo")
     return resultado

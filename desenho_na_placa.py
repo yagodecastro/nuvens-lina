@@ -37,6 +37,8 @@ PLACA = placa_dados.placa()
 PROPRIEDADE_DO_BOTAO = "modo_leve"
 PROPRIEDADE_DA_ESCALA = "modo_leve_escala_do_ponto"
 PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
+PROPRIEDADE_DA_CHEIA = "modo_leve_cheia_ate_m"
+PROPRIEDADE_DA_PARTE_MINIMA = "modo_leve_parte_minima"
 PROPRIEDADE_DOS_PONTOS_NA_JANELA = "pontos_na_janela"   # leve.py
 PROPRIEDADE_DO_BOTAO_DOS_PONTOS = "pontos_na_janela_ligados"   # leve.py; desligado, a placa não reduz
 
@@ -452,6 +454,12 @@ def caixa_carregada(nome: str) -> tuple[np.ndarray, np.ndarray] | None:
     return None if c is None else (c.minimo, c.maximo)
 
 
+def pela_distancia() -> tuple[float, float]:
+    """Os controles do painel: até quantos metros do olho aparecem todos os pontos e a parte mínima de longe, de 0 a 1."""
+    gerenciador = bpy.context.window_manager
+    return float(getattr(gerenciador, PROPRIEDADE_DA_CHEIA)), float(getattr(gerenciador, PROPRIEDADE_DA_PARTE_MINIMA)) / 100
+
+
 def parte_da_janela() -> float:
     """A parte que os Pontos na janela pedem (1 com o botão deles desligado)."""
     gerenciador = bpy.context.window_manager
@@ -531,7 +539,7 @@ def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: f
     v[_NUMERO:_NUMERO + 4] = PLACA.contorno.cor if contorno else campo_de_visao.numero_em_cor(numero) if selecao else (0.0, 0.0, 0.0, 0.0)
     v[_AMBIENTE:_AMBIENTE + 4] = (*ambiente, 0.0)
     v[_CIMA:_CIMA + 4] = (*(vista.matriz_da_vista.to_3x3() @ ZENITE), 0.0)
-    v[_DENSIDADE:_DENSIDADE + 4] = (PLACA.pela_distancia.cheia_ate_m, PLACA.pela_distancia.parte_minima, parte_da_janela, 0.0)
+    v[_DENSIDADE:_DENSIDADE + 4] = (*pela_distancia(), parte_da_janela, 0.0)
     for i, (onde, cor) in enumerate(luzes):
         v[_LUZES + 8 * i:_LUZES + 8 * i + 4] = onde
         v[_LUZES + 8 * i + 4:_LUZES + 8 * i + 8] = cor
@@ -567,7 +575,7 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     planos = np.vstack([campo, recortes]) if len(recortes) else campo
 
     olho = np.asarray(vista.matriz_da_vista.inverted().translation, np.float64)
-    pd = PLACA.pela_distancia
+    cheia, minima = pela_distancia()
     agora = time.monotonic()
     a_desenhar: list[tuple[int, Entrada, Carregada, Matrix, int]] = []
     for numero, (entrada, c) in enumerate(pecas, start=1):
@@ -579,8 +587,8 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         cantos = campo_de_visao.cantos_da_caixa(c.minimo, c.maximo, np.asarray(modelo))
         if campo_de_visao.caixa_fora(planos, cantos):
             continue
-        parte = campo_de_visao.parte_pela_distancia(campo_de_visao.distancia_ate_a_caixa(olho, cantos), pd.cheia_ate_m,
-                                                    pd.parte_minima) * min(entrada.fracao, da_janela)
+        parte = campo_de_visao.parte_pela_distancia(campo_de_visao.distancia_ate_a_caixa(olho, cantos), cheia,
+                                                    minima) * min(entrada.fracao, da_janela)
         quantos = min(campo_de_visao.pontos_ate(c.acumulado, parte), c.enviados)
         c.usada_em = agora
         a_desenhar.append((numero, entrada, c, modelo, max(quantos, 1)))
