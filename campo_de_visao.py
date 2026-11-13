@@ -58,6 +58,12 @@ def parte_pela_distancia(distancia_m: float, cheia_ate_m: float, parte_minima: f
     return max(min(parte_minima, parte_perto), parte_perto * (cheia_ate_m / distancia_m) ** 2)
 
 
+def degrau_acima(parte: float, degraus: tuple[float, ...]) -> float:
+    """O menor degrau que não fica abaixo da parte (o último, se ela passar de todos). A cópia reduzida de uma peça com efeito
+    só é refeita quando o degrau muda, e não a cada passo do olho."""
+    return next((d for d in degraus if d >= parte), degraus[-1])
+
+
 def distancia_ate_a_caixa(olho: np.ndarray, cantos: np.ndarray) -> float:
     """A distância do olho até a caixa alinhada aos eixos que contém os cantos (no mundo); zero com o olho dentro."""
     lo, hi = cantos.min(0), cantos.max(0)

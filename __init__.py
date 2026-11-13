@@ -5,11 +5,11 @@
 - ao_vivo: as cinco telas do visor desenhadas como a 3D View, no shading escolhido para o visor.
 - renderizar: o que sai pelo motor da cena e cria coisas no arquivo: Renderizar a fita e as câmeras da cena.
 - marcas: as arestas da sala, a letra de cada parede e o teto, desenhados por cima da vista do olho do visor.
-- leve: os Pontos nas peças com efeito, a parte dos pontos das cópias reduzidas, sem mudar o render.
+- leve: apaga das cenas as propriedades que as versões até a 1.16 gravavam.
 - modo_leve: o botão Modo leve, que desenha as nuvens sem efeito direto pela placa (desenho_na_placa) e as com efeito por uma
-  cópia reduzida (copia_reduzida).
+  cópia reduzida (copia_reduzida), malha com o Pontos da nuvem ou nuvem de pontos nativa (pontos_da_peca).
 - selecao_na_placa: o clique que seleciona a peça desenhada pela placa, com o Modo leve ligado.
-- opcoes: as escolhas do Modo leve e dos Pontos nas peças com efeito, guardadas nas cenas do arquivo.
+- opcoes: as escolhas do Modo leve, guardadas nas cenas do arquivo.
 
 Uma parte nova (por exemplo a trava das tomadas no Gitea) entra como outro módulo nesta lista.
 """
@@ -32,7 +32,7 @@ def register() -> None:
     modo_leve.registrar_o_painel_da_aba()   # primeiro painel da aba Sala: entre os de mesma ordem vale o registro
     for parte in PARTES:
         parte.register()
-    opcoes.registrar({**leve.definicoes(None), **modo_leve.definicoes(None, None)})
+    opcoes.registrar(modo_leve.definicoes(None, None))
 
 
 def unregister() -> None:
