@@ -80,18 +80,6 @@ class BotaoDosPontos:
     rotulo_no_cabecalho: str          # com {porcentagem}, a parte em uso
 
 
-FOCOS = ("centro", "olho")   # de onde o foco vem: o centro em torno do qual a vista gira ou o olho, de onde ela olha
-
-
-@dataclass(frozen=True)
-class FocoDaVista:
-    """A escolha entre o foco no centro da vista e no olho: o nome, a descrição, a de partida e o rótulo de cada uma."""
-    nome: str
-    descricao: str
-    partida: str                      # uma de FOCOS
-    rotulos: dict[str, str]           # por item de FOCOS
-
-
 @dataclass(frozen=True)
 class ModoLeve:
     propriedade_da_cena: str          # a fração perto da vista; as outras ficam em propriedades_da_cena
@@ -99,17 +87,9 @@ class ModoLeve:
     semente: int
     largura_no_cabecalho: float
     pontos: Controle                  # em %
-    raio_do_foco_m: Controle          # 0 desliga o foco
-    pontos_fora_do_foco: Controle     # em %
-    nome_da_trava: str
-    descricao_da_trava: str
-    foco_da_vista: FocoDaVista
     fim_da_descricao: str             # vai no fim da descrição de cada controle
-    faixa_de_transicao_m: float
-    propriedades_da_cena: dict[str, str]
+    propriedades_da_cena: dict[str, str]   # as do foco, que o grupo "Pontos da nuvem" lê (pontos.py); o complemento não as grava
     sem_limite_m: float
-    intervalo_do_foco_s: float
-    espera_do_foco_s: float
     rotulo_no_cabecalho: str
     raio_da_selecao_px: int           # o quadrado lido em volta do mouse na seleção por clique do Modo leve
     botao_dos_pontos: BotaoDosPontos
@@ -242,13 +222,6 @@ def _botao_dos_pontos(t: dict) -> BotaoDosPontos:
     return botao
 
 
-def _foco_da_vista(t: dict) -> FocoDaVista:
-    foco = FocoDaVista(str(t["nome"]), str(t["descricao"]), str(t["partida"]), {f: str(t[f]) for f in FOCOS})
-    if foco.partida not in FOCOS:
-        raise ValueError(f"modo_leve.foco_da_vista.partida precisa ser um de {FOCOS}; veio {foco.partida!r}")
-    return foco
-
-
 def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     m = _tabela(arquivo)["modo_leve"]
     propriedades = {str(k): str(v) for k, v in m["propriedades_da_cena"].items()}
@@ -256,16 +229,11 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     if faltam:
         raise ValueError(f"modo_leve.propriedades_da_cena: faltam {sorted(faltam)}")
     leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), float(m["largura_no_cabecalho"]),
-                    _controle(m["pontos"]), _controle(m["raio_do_foco_m"]), _controle(m["pontos_fora_do_foco"]),
-                    str(m["nome_da_trava"]), str(m["descricao_da_trava"]), _foco_da_vista(m["foco_da_vista"]),
-                    str(m["fim_da_descricao"]),
-                    float(m["faixa_de_transicao_m"]), propriedades, float(m["sem_limite_m"]),
-                    float(m["intervalo_do_foco_s"]), float(m["espera_do_foco_s"]), str(m["rotulo_no_cabecalho"]),
+                    _controle(m["pontos"]), str(m["fim_da_descricao"]), propriedades, float(m["sem_limite_m"]),
+                    str(m["rotulo_no_cabecalho"]),
                     int(m["raio_da_selecao_px"]), _botao_dos_pontos(m["botao_dos_pontos"]))
-    if leve.pontos.minimo < 1 or leve.pontos.maximo != 100 or leve.pontos_fora_do_foco.maximo > 100:
-        raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100, e os Pontos fora do foco até 100 no máximo")
-    if leve.raio_do_foco_m.minimo != 0 or leve.faixa_de_transicao_m <= 0 or leve.intervalo_do_foco_s <= 0:
-        raise ValueError("modo_leve: o raio do foco começa em 0 (desligado), e a faixa e o intervalo são maiores que 0")
+    if leve.pontos.minimo < 1 or leve.pontos.maximo != 100:
+        raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100")
     if leve.raio_da_selecao_px < 0:
         raise ValueError("modo_leve.raio_da_selecao_px: não pode ser negativo")
     return leve
