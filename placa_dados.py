@@ -56,6 +56,14 @@ class LuzDePartida:
 
 
 @dataclass(frozen=True)
+class PelaDistancia:
+    cheia_ate_m: float
+    parte_minima: float
+    degraus: tuple[float, ...]   # crescentes, o último 1
+    descer_degraus: int
+
+
+@dataclass(frozen=True)
 class Placa:
     nome_do_grupo: str
     atributo_da_cor: str
@@ -63,11 +71,10 @@ class Placa:
     entrada_dos_pontos: str
     nome_do_botao: str
     descricao_do_botao: str
-    teto_de_pontos: Controle              # em milhões
     escala_do_ponto: Controle
     nome_da_luz: str
     descricao_da_luz: str
-    pontos_maximos_por_peca: int
+    pela_distancia: PelaDistancia
     memoria_maxima_mb: int                # a do sistema em que o Blender roda
     intervalo_da_carga_s: float
     ponto_minimo_px: float
@@ -106,10 +113,12 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     memoria = p["memoria_maxima_mb"]
     s, e = p["selo"], p["painel"]
     luz = p["luz_de_partida"]
+    d = p["pela_distancia"]
     resultado = Placa(
         str(p["nome_do_grupo"]), str(p["atributo_da_cor"]), str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
-        str(p["botao"]["descricao"]), _controle(p["teto_de_pontos"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]),
-        str(p["com_luz"]["descricao"]), int(p["pontos_maximos_por_peca"]), int(memoria.get(sistema, memoria["padrao"])),
+        str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]),
+        str(p["com_luz"]["descricao"]), PelaDistancia(float(d["cheia_ate_m"]), float(d["parte_minima"]), tuple(float(x) for x in d["degraus"]),
+                      int(d["descer_degraus"])), int(memoria.get(sistema, memoria["padrao"])),
         float(p["intervalo_da_carga_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
         int(p["planos_maximos"]), int(p["ubos_em_anel"]),
         LuzDePartida(_vetor(luz["direcao"], 3), _vetor(luz["cor"], 3), float(luz["forca"]), _vetor(luz["ambiente"], 3)),  # type: ignore[arg-type]
@@ -127,6 +136,9 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         raise ValueError("modo_leve.placa.contorno: a escala do ponto precisa passar de 1, ou o contorno não aparece")
     if resultado.contorno.raio_px < 1 or resultado.contorno.vao_px < 1:
         raise ValueError("modo_leve.placa.contorno: raio_px e vao_px precisam ser pelo menos 1")
+    g = resultado.pela_distancia.degraus
+    if not g or g[-1] != 1.0 or list(g) != sorted(g) or g[0] < resultado.pela_distancia.parte_minima:
+        raise ValueError("modo_leve.placa.pela_distancia: os degraus sobem até 1, e o primeiro não fica abaixo da parte mínima")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
         raise ValueError("modo_leve.placa: o ponto mínimo na tela precisa ser positivo e não passar do máximo")
     return resultado

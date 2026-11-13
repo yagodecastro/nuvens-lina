@@ -40,10 +40,12 @@ from dataclasses import dataclass
 import blf
 import bpy
 import gpu
+import numpy as np
 from gpu_extras.batch import batch_for_shader
 
 from . import (
     ao_vivo,
+    campo_de_visao,
     desenho_na_placa,
     leve,
     marca_do_modo_leve,
@@ -56,7 +58,7 @@ from .opcoes import Propriedade
 
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
-CONTROLES = (desenho_na_placa.PROPRIEDADE_DO_TETO, desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ)
+CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ)
 
 
 @dataclass
@@ -400,20 +402,89 @@ def estado_das_pecas() -> list[tuple[str, str]]:
 
 # ---- carregar as peças na placa, uma por vez ----
 
+def _olhos() -> list[np.ndarray]:
+    """De onde se olha: o olho de cada 3D View aberta e a câmera da cena (o visor desenha de perto dela)."""
+    olhos: list[np.ndarray] = []
+    for janela in bpy.context.window_manager.windows:
+        for area in janela.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            espaco = area.spaces.active
+            for regiao in (espaco.region_3d, *espaco.region_quadviews):
+                olhos.append(np.asarray(regiao.view_matrix.inverted().translation, np.float64))
+    camera = bpy.context.scene.camera
+    if camera is not None:
+        olhos.append(np.asarray(camera.matrix_world.translation, np.float64))
+    return olhos
+
+
+def _parte_pedida(peca: Peca, olhos: list[np.ndarray], da_janela: float) -> float:
+    """O degrau que a peça precisa na placa para o olho mais perto dela: a parte pela distância até a caixa dela, vezes a da
+    janela. Antes de ir à placa a caixa não é conhecida, e vale a distância até a origem da peça."""
+    pd = PLACA.pela_distancia
+    if not olhos:
+        return pd.degraus[-1]
+    caixa = desenho_na_placa.caixa_carregada(peca.nome)
+    modelo = np.asarray(peca.objeto.matrix_world, np.float64)
+    if caixa is None:
+        cantos = modelo[:3, 3].reshape(1, 3)
+    else:
+        cantos = campo_de_visao.cantos_da_caixa(caixa[0], caixa[1], modelo)
+    perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos)
+    parte = campo_de_visao.parte_pela_distancia(perto, pd.cheia_ate_m, pd.parte_minima) * min(peca.fracao, da_janela)
+    return campo_de_visao.degrau(parte, pd.degraus)
+
+
+def _a_trocar(olhos: list[np.ndarray], da_janela: float) -> tuple[Peca, float] | None:
+    """A peça na placa cujo degrau mais precisa mudar: primeiro as que pedem mais pontos do que têm (a maior falta), depois as
+    que têm `descer_degraus` degraus a mais do que pedem."""
+    degraus = PLACA.pela_distancia.degraus
+    subir: list[tuple[float, Peca, float]] = []
+    descer: list[tuple[float, Peca, float]] = []
+    for peca in _M.pecas.values():
+        if peca.destino != "placa" or not peca.visivel:
+            continue
+        tem = desenho_na_placa.parte_carregada(peca.nome)
+        if tem is None:
+            continue
+        pede = _parte_pedida(peca, olhos, da_janela)
+        if pede > tem:
+            subir.append((pede / tem, peca, pede))
+        elif degraus.index(tem) - degraus.index(pede) >= PLACA.pela_distancia.descer_degraus:
+            descer.append((tem / pede, peca, pede))
+    for lista in (subir, descer):
+        if lista:
+            _, peca, pede = max(lista, key=lambda t: t[0])
+            return peca, pede
+    return None
+
+
 def _carregar_uma() -> float | None:
+    """Envia à placa uma peça por vez: primeiro as que ainda não foram, depois a que o olho pede com outro degrau."""
     if not _M.ligado:
         return None
+    olhos, da_janela = _olhos(), desenho_na_placa.parte_da_janela()
     alvo = next((p for p in _M.pecas.values() if p.motivo == "carregando" and p.destino == "gn" and p.visivel), None)
-    if alvo is None:
+    if alvo is not None:
+        parte = _parte_pedida(alvo, olhos, da_janela)
+        try:
+            desenho_na_placa.carregar(alvo.nome, alvo.objeto, parte)
+        except desenho_na_placa.SemEspaco:
+            alvo.motivo, alvo.detalhe = "sem_espaco", ""
+        except Exception as erro:   # noqa: BLE001  (o erro vai para o painel e para o console; a peça fica no Geometry Nodes)
+            traceback.print_exc()
+            alvo.motivo, alvo.detalhe = "erro", f"{type(erro).__name__}: {erro}"
+        reclassificar()
+        _redesenhar()
         return PLACA.intervalo_da_carga_s
+    troca = _a_trocar(olhos, da_janela)
+    if troca is None:
+        return PLACA.intervalo_da_carga_s
+    peca, parte = troca
     try:
-        desenho_na_placa.carregar(alvo.nome, alvo.objeto)
+        desenho_na_placa.carregar(peca.nome, peca.objeto, parte)
     except desenho_na_placa.SemEspaco:
-        alvo.motivo, alvo.detalhe = "sem_espaco", ""
-    except Exception as erro:   # noqa: BLE001  (o erro vai para o painel e para o console; a peça fica no Geometry Nodes)
-        traceback.print_exc()
-        alvo.motivo, alvo.detalhe = "erro", f"{type(erro).__name__}: {erro}"
-    reclassificar()
+        pass   # fica com o degrau que tem; volta a tentar quando outra peça soltar memória
     _redesenhar()
     return PLACA.intervalo_da_carga_s
 
@@ -585,7 +656,6 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     gerenciador = contexto.window_manager
     layout.prop(gerenciador, PROPRIEDADE_DO_BOTAO, toggle=True, icon="LIGHTPROBE_SPHERE" if _M.ligado else "POINTCLOUD_DATA")
     coluna = layout.column()
-    coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DO_TETO)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_ESCALA)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_LUZ)
     caixa = layout.box().column(align=True)
@@ -718,13 +788,10 @@ Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
 
 def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict[str, Propriedade]:
     """O botão e os controles do Modo leve, que o artista escolhe e o arquivo guarda, com nomes e partida do dados.json."""
-    teto, escala = PLACA.teto_de_pontos, PLACA.escala_do_ponto
+    escala = PLACA.escala_do_ponto
     return {
         PROPRIEDADE_DO_BOTAO: bpy.props.BoolProperty(name=PLACA.nome_do_botao, description=PLACA.descricao_do_botao,
                                                      default=False, update=ao_mudar_o_botao),
-        desenho_na_placa.PROPRIEDADE_DO_TETO: bpy.props.IntProperty(
-            name=teto.nome, description=teto.descricao, default=int(teto.partida), min=int(teto.minimo), max=int(teto.maximo),
-            update=ao_mudar_um_controle),
         desenho_na_placa.PROPRIEDADE_DA_ESCALA: bpy.props.FloatProperty(
             name=escala.nome, description=escala.descricao, default=escala.partida, min=escala.minimo, max=escala.maximo,
             update=ao_mudar_um_controle),

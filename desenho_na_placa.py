@@ -4,16 +4,19 @@ Contrato entre as frentes do Modo leve: as assinaturas de `Vista`, `pecas_na_pla
 fixas. Quem desenha numa textura fora da tela (o visor, `ao_vivo.py`, e a seleção, `selecao_na_placa.py`) liga a textura e
 chama estas funções com as matrizes da câmera dela; nenhuma delas liga ou desliga textura por conta própria.
 
-Cada peça vai à placa uma vez (`carregar`): os pontos sorteados (até `pontos_maximos_por_peca`), a posição em 16 bits dentro da
-caixa da peça e a cor em 8 bits, 12 bytes por ponto, como mostraram os riscos no Metal (posição de 3 componentes de 16 bits
-quebra). A cada quadro, cada peça à vista vai num pedido de desenho só: matrizes, luzes e planos de recorte seguem num buffer
+Cada ponto tem uma sorte fixa (`campo_de_visao.sorte_de_cada_ponto`) e aparece quando ela fica abaixo da parte que a
+distância dele ao olho pede (`pela_distancia`): todos perto, cada vez menos longe, sem salto, porque os pontos de longe são parte
+dos de perto. A peça vai à placa (`carregar`) só com os pontos de sorte abaixo da parte que o olho mais perto dela pede, num
+degrau (`modo_leve.py` a envia de novo quando o olho chega perto). Por ponto vão a posição em 16 bits dentro da caixa da peça,
+com a sorte no quarto componente, e a cor em 8 bits: 12 bytes, como mostraram os riscos no Metal (posição de 3 componentes de
+16 bits quebra). A cada quadro, cada peça à vista vai num pedido de desenho só: matrizes, luzes e planos de recorte seguem num buffer
 uniforme (UBO) por pedido, tirado de um anel que dá a volta só depois de `ubos_em_anel` pedidos, porque reescrever um buffer
 já usado no mesmo quadro estragaria os pedidos anteriores. Cada ponto é um disco com a normal de uma esfera (`gl_PointCoord`),
 `discard` fora do círculo e profundidade da esfera em `gl_FragDepth`, iluminado por até `luzes_maximas` luzes da cena e pelo
 céu (luz difusa, sem sombra nem névoa: é uma prévia). Os efeitos entram pelo contrato de `efeitos_na_placa`.
 
-Peça fora do campo de visão não é desenhada. Os pontos desenhados de cada peça são o prefixo da ordem sorteada, na parte que a
-janela pede (`Pontos na janela`, se o botão deles está ligado, e `Pontos no render (%)`, a menor), e a soma das peças à vista respeita o teto de pontos.
+Peça fora do campo de visão não é desenhada. A parte pela distância é multiplicada pela que a janela pede (`Pontos na janela`,
+se o botão deles está ligado, e `Pontos no render (%)`, a menor).
 """
 import zlib
 from dataclasses import dataclass, field
@@ -29,7 +32,6 @@ PLACA = placa_dados.placa()
 
 # Propriedades do Window Manager que o Modo leve registra (modo_leve.py) e o desenho e a seleção leem a cada pedido.
 PROPRIEDADE_DO_BOTAO = "modo_leve"
-PROPRIEDADE_DO_TETO = "modo_leve_teto_de_pontos"
 PROPRIEDADE_DA_ESCALA = "modo_leve_escala_do_ponto"
 PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
 PROPRIEDADE_DOS_PONTOS_NA_JANELA = "pontos_na_janela"   # leve.py
@@ -62,7 +64,8 @@ class Carregada:
     chave: tuple[str, int]    # a malha e o número de vértices dela: outra chave pede carregar de novo
     lote: gpu.types.GPUBatch
     vbo: gpu.types.GPUVertBuf
-    pontos: int               # os que foram à placa (a amostra)
+    pontos: int               # os que foram à placa
+    parte: float              # o degrau com que foram: os de sorte abaixo dele
     total: int                # os da malha
     minimo: np.ndarray        # caixa da peça inteira, coordenadas da malha
     maximo: np.ndarray
@@ -93,8 +96,8 @@ _E = _Estado()
 
 # O layout do buffer `Parametros` (std140, em floats). A struct do GLSL tem os mesmos campos na mesma ordem.
 _VISTA, _PROJECAO, _MODELO = 0, 16, 32
-_MINIMO, _TAMANHO, _GERAL, _EXTRA, _NUMERO, _AMBIENTE, _CIMA = 48, 52, 56, 60, 64, 68, 72
-_LUZES = 76
+_MINIMO, _TAMANHO, _GERAL, _EXTRA, _NUMERO, _AMBIENTE, _CIMA, _DENSIDADE = 48, 52, 56, 60, 64, 68, 72, 76
+_LUZES = 80
 _PLANOS = _LUZES + 8 * PLACA.luzes_maximas
 _FLOATS_DOS_PARAMETROS = _PLANOS + 4 * PLACA.planos_maximos
 
@@ -110,6 +113,7 @@ struct Parametros {{
   vec4 numero;       // a cor do número da peça, na seleção; a cor do contorno, no contorno
   vec4 ambiente;     // rgb: o céu, linear
   vec4 cima;         // xyz: o zênite, nas coordenadas da vista
+  vec4 densidade;    // x: cheia até (m); y: parte mínima; z: parte da janela
   vec4 luzes[{2 * PLACA.luzes_maximas}];   // por luz: [xyz posição ou direção na vista, w 1 se é sol], [rgb cor vezes força]
   vec4 planos[{PLACA.planos_maximos}];
 }};
@@ -135,6 +139,12 @@ void main()
     }}
   }}
   vec4 v = parametros.vista * mundo;
+  float longe = max(length(v.xyz), 1e-4);
+  float pela_distancia = longe <= parametros.densidade.x ? 1.0
+      : max(parametros.densidade.y, (parametros.densidade.x / longe) * (parametros.densidade.x / longe));
+  if (pos.w >= pela_distancia * parametros.densidade.z) {{
+    recortado = true;
+  }}
   vec4 clip = parametros.projecao * v;
   float w = max(clip.w, 1e-4);
   float escala_px = parametros.projecao[1][1] * parametros.tamanho.w;
@@ -281,20 +291,25 @@ def liberar_tudo() -> None:
     _E.quadro_do_contorno = None
 
 
-def carregar(nome: str, objeto: bpy.types.Object) -> Carregada:
-    """Envia a peça à placa. A ordem dos pontos é um sorteio fixo (a mesma sempre), e só uma amostra de
-    `pontos_maximos_por_peca` vai quando a peça é maior. Levanta SemEspaco quando passaria da memória máxima da placa."""
-    liberar(nome)
+def carregar(nome: str, objeto: bpy.types.Object, parte: float) -> Carregada:
+    """Envia à placa os pontos da peça com sorte abaixo de `parte`, no lugar dos que ela já tinha. Levanta SemEspaco quando
+    passaria da memória máxima da placa; aí a peça fica com o que tinha."""
     malha = objeto.data
     total = len(malha.vertices)
     if total == 0:
         raise ValueError(f"{nome}: a peça não tem pontos")
     if PLACA.atributo_da_cor not in malha.attributes:
         raise ValueError(f"{nome}: a malha não tem o atributo de cor {PLACA.atributo_da_cor!r}")
-    pontos = min(total, PLACA.pontos_maximos_por_peca)
+    sorte = campo_de_visao.sorte_de_cada_ponto(total, (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF)
+    escolhidos = np.flatnonzero(sorte < min(parte, 1.0) * (campo_de_visao.MAIOR_COMPACTO + 1)) if parte < 1.0 else np.arange(total)
+    pontos = max(len(escolhidos), 1)
     tamanho_em_bytes = pontos * 12
-    if _E.bytes_na_placa + tamanho_em_bytes > PLACA.memoria_maxima_mb * 1024 * 1024:
+    anterior = _E.carregadas.get(nome)
+    ja_usados = _E.bytes_na_placa - (anterior.bytes if anterior is not None else 0)
+    if ja_usados + tamanho_em_bytes > PLACA.memoria_maxima_mb * 1024 * 1024:
         raise SemEspaco(nome)
+    if len(escolhidos) == 0:
+        escolhidos = np.array([int(np.argmin(sorte))])
     posicao = np.empty(total * 3, np.float32)
     malha.attributes["position"].data.foreach_get("vector", posicao)
     posicao = posicao.reshape(-1, 3)
@@ -302,19 +317,40 @@ def carregar(nome: str, objeto: bpy.types.Object) -> Carregada:
     malha.attributes[PLACA.atributo_da_cor].data.foreach_get("color_srgb", cor)
     cor = cor.reshape(-1, 4)
     minimo, maximo = posicao.min(0), posicao.max(0)
-    ordem = campo_de_visao.sorteio(total, PLACA.pontos_maximos_por_peca, (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF)
+    compacta = campo_de_visao.compactar(posicao[escolhidos], minimo, maximo)
+    compacta[:, 3] = sorte[escolhidos]
     formato = gpu.types.GPUVertFormat()
     formato.attr_add(id="pos", comp_type="U16", len=4, fetch_mode="INT_TO_FLOAT_UNIT")
     formato.attr_add(id="cor", comp_type="U8", len=4, fetch_mode="INT_TO_FLOAT_UNIT")
     vbo = gpu.types.GPUVertBuf(formato, pontos)
-    vbo.attr_fill("pos", campo_de_visao.compactar(posicao[ordem], minimo, maximo))
-    vbo.attr_fill("cor", campo_de_visao.cor_em_bytes(cor[ordem]))
-    c = Carregada(_chave(objeto), gpu.types.GPUBatch(type="POINTS", buf=vbo), vbo, pontos, total, minimo, maximo, tamanho_em_bytes)
+    vbo.attr_fill("pos", compacta)
+    vbo.attr_fill("cor", campo_de_visao.cor_em_bytes(cor[escolhidos]))
+    liberar(nome)
+    c = Carregada(_chave(objeto), gpu.types.GPUBatch(type="POINTS", buf=vbo), vbo, pontos, parte, total, minimo, maximo,
+                  tamanho_em_bytes)
     _E.carregadas[nome] = c
     _E.bytes_na_placa += tamanho_em_bytes
     if _E.shader is None:
         _E.shader = _criar_o_shader()
     return c
+
+
+def parte_carregada(nome: str) -> float | None:
+    c = _E.carregadas.get(nome)
+    return None if c is None else c.parte
+
+
+def caixa_carregada(nome: str) -> tuple[np.ndarray, np.ndarray] | None:
+    c = _E.carregadas.get(nome)
+    return None if c is None else (c.minimo, c.maximo)
+
+
+def parte_da_janela() -> float:
+    """A parte que os Pontos na janela pedem (1 com o botão deles desligado)."""
+    gerenciador = bpy.context.window_manager
+    if not getattr(gerenciador, PROPRIEDADE_DO_BOTAO_DOS_PONTOS):
+        return 1.0
+    return getattr(gerenciador, PROPRIEDADE_DOS_PONTOS_NA_JANELA) / 100
 
 
 def ambiente_da_cena(cena: bpy.types.Scene) -> tuple[float, float, float] | None:
@@ -375,7 +411,7 @@ def _luz_e_ceu(matriz_da_vista: Matrix) -> tuple[list[Luz], np.ndarray]:
 
 
 def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: float, selecao: bool, numero: int,
-                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool, contorno: bool = False) -> np.ndarray:
+                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool, parte_da_janela: float, contorno: bool = False) -> np.ndarray:
     v = np.zeros(_FLOATS_DOS_PARAMETROS, np.float32)
     v[_VISTA:_VISTA + 16] = np.asarray(vista.matriz_da_vista, np.float32).T.ravel()
     v[_PROJECAO:_PROJECAO + 16] = np.asarray(vista.matriz_de_projecao, np.float32).T.ravel()
@@ -388,6 +424,7 @@ def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: f
     v[_NUMERO:_NUMERO + 4] = PLACA.contorno.cor if contorno else campo_de_visao.numero_em_cor(numero) if selecao else (0.0, 0.0, 0.0, 0.0)
     v[_AMBIENTE:_AMBIENTE + 4] = (*ambiente, 0.0)
     v[_CIMA:_CIMA + 4] = (*(vista.matriz_da_vista.to_3x3() @ ZENITE), 0.0)
+    v[_DENSIDADE:_DENSIDADE + 4] = (PLACA.pela_distancia.cheia_ate_m, PLACA.pela_distancia.parte_minima, parte_da_janela, 0.0)
     for i, (onde, cor) in enumerate(luzes):
         v[_LUZES + 8 * i:_LUZES + 8 * i + 4] = onde
         v[_LUZES + 8 * i + 4:_LUZES + 8 * i + 8] = cor
@@ -415,10 +452,8 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         return
     gerenciador = bpy.context.window_manager
     escala_do_ponto = getattr(gerenciador, PROPRIEDADE_DA_ESCALA)
-    teto = int(getattr(gerenciador, PROPRIEDADE_DO_TETO) * 1_000_000)
     com_luz = bool(getattr(gerenciador, PROPRIEDADE_DA_LUZ)) and not selecao
-    da_janela = getattr(gerenciador, PROPRIEDADE_DOS_PONTOS_NA_JANELA) / 100 \
-        if getattr(gerenciador, PROPRIEDADE_DO_BOTAO_DOS_PONTOS) else 1.0
+    da_janela = parte_da_janela()
 
     campo = campo_de_visao.planos_do_campo(np.asarray(vista.matriz_de_projecao @ vista.matriz_da_vista, np.float64))
     recortes = np.array(vista.planos_de_recorte, np.float64).reshape(-1, 4)
@@ -437,8 +472,6 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         a_desenhar.append((numero, entrada, c, modelo))
     if not a_desenhar:
         return
-    quantos = campo_de_visao.quantos_desenhar([c.pontos for _, _, c, _ in a_desenhar],
-                                              [min(e.fracao, da_janela) for _, e, _, _ in a_desenhar], teto)
     luzes, ambiente = _luz_e_ceu(vista.matriz_da_vista) if com_luz else ([], np.zeros(3))
 
     estado = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
@@ -448,14 +481,14 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     gpu.state.program_point_size_set(True)
     try:
         _E.shader.bind()
-        passadas = [(item, n, silhueta) for item, n in zip(a_desenhar, quantos, strict=True)]
-        for (numero, entrada, c, modelo), n, contorno in passadas:
+        for numero, entrada, c, modelo in a_desenhar:
             raio = entrada.tamanho_cm / 200 * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
-            parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz, contorno)
+            parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz,
+                                     min(entrada.fracao, da_janela), silhueta)
             _E.shader.uniform_block("parametros", _ubo_do_anel("parametros", parametros))
             _E.shader.uniform_block("efeitos", _ubo_do_anel("efeitos", _valores_dos_efeitos(entrada.objeto)))
             _E.proximo_do_anel += 1
-            c.lote.draw_range(_E.shader, elem_start=0, elem_count=n)
+            c.lote.draw(_E.shader)
     finally:
         gpu.state.program_point_size_set(False)
         gpu.state.depth_test_set(estado[0])
