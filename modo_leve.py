@@ -121,14 +121,7 @@ _desenhos: list[tuple[type, object]] = []
 # ---- o que é uma peça ----
 
 def _modificador_dos_pontos(objeto: bpy.types.Object) -> bpy.types.NodesModifier | None:
-    """O "Pontos da nuvem" da peça antiga; None na nativa e em qualquer objeto que não seja malha."""
-    if objeto.type != "MESH":
-        return None
-    for modificador in objeto.modifiers:
-        if modificador.type == "NODES" and modificador.node_group is not None \
-                and modificador.node_group.name.startswith(PLACA.nome_do_grupo):
-            return modificador
-    return None
+    return pontos_da_peca.modificador_dos_pontos(objeto)
 
 
 def _entrada(modificador: bpy.types.NodesModifier, nome: str) -> float | None:
@@ -146,7 +139,7 @@ def _entrada(modificador: bpy.types.NodesModifier, nome: str) -> float | None:
 
 
 def _e_peca(objeto: bpy.types.Object) -> bool:
-    return _modificador_dos_pontos(objeto) is not None or pontos_da_peca.e_nativa(objeto)
+    return pontos_da_peca.e_peca(objeto)
 
 
 def _efeitos_ligados(objeto: bpy.types.Object, dos_pontos: bpy.types.Modifier | None) -> tuple[str, ...]:
