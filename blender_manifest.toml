@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "nuvens_lina"
-version = "1.17.0"
+version = "1.18.0"
 name = "Nuvens do LInA"
-tagline = "Sala liberada ao soltar, visor das cinco telas, pontos na janela"
+tagline = "Sala liberada ao soltar, visor das cinco telas, Modo leve"
 maintainer = "LInA - Projeto ITA"
 type = "add-on"
 
