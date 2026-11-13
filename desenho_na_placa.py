@@ -16,8 +16,8 @@ já usado no mesmo quadro estragaria os pedidos anteriores. Cada ponto é um dis
 `discard` fora do círculo e profundidade da esfera em `gl_FragDepth`, iluminado por até `luzes_maximas` luzes da cena e pelo
 céu (luz difusa, sem sombra nem névoa: é uma prévia). Os efeitos entram pelo contrato de `efeitos_na_placa`.
 
-Peça fora do campo de visão não é desenhada. A parte pela distância é multiplicada pela que a janela pede (`Pontos na janela`,
-se o botão deles está ligado, e `Pontos no render (%)`, a menor).
+Peça fora do campo de visão não é desenhada. A parte pela distância é multiplicada pela que o `Pontos no render (%)`
+da peça pede.
 """
 import time
 import zlib

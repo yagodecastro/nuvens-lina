@@ -61,7 +61,7 @@ class Visor:
 
 @dataclass(frozen=True)
 class Controle:
-    """Um controle dos Pontos na janela: o nome que o artista vê, a descrição, o valor de partida, os limites e o passo."""
+    """Um controle dos Pontos nas peças com efeito: o nome que o artista vê, a descrição, o valor de partida, os limites e o passo."""
     nome: str
     descricao: str
     partida: int
@@ -71,8 +71,18 @@ class Controle:
 
 
 @dataclass(frozen=True)
+class CopiaReduzida:
+    """Os nomes da cópia reduzida das peças com efeito no Modo leve (copia_reduzida.py)."""
+    nome_da_colecao: str
+    nome_da_copia: str                # com {peca}
+    propriedade_da_copia: str         # no objeto da cópia, com o nome completo da peça
+    propriedade_da_amostra: str       # na malha reduzida
+    atributo_do_id: str               # o número de cada ponto na peça inteira
+
+
+@dataclass(frozen=True)
 class ModoLeve:
-    propriedade_da_cena: str          # a fração perto da vista; as outras ficam em propriedades_da_cena
+    propriedade_da_cena: str          # até a 1.16, a fração na janela; o complemento só a apaga, o nuvens-blender ainda a lê
     nome_do_no: str
     semente: int
     pontos: Controle                  # em %
@@ -80,6 +90,7 @@ class ModoLeve:
     propriedades_da_cena: dict[str, str]   # as do foco, que a 1.13 gravava; o complemento só as apaga das cenas
     sem_limite_m: float
     raio_da_selecao_px: int           # o quadrado lido em volta do mouse na seleção por clique do Modo leve
+    copia: CopiaReduzida
 
 
 @dataclass(frozen=True)
@@ -208,7 +219,9 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     if faltam:
         raise ValueError(f"modo_leve.propriedades_da_cena: faltam {sorted(faltam)}")
     leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), _controle(m["pontos"]), str(m["fim_da_descricao"]), propriedades, float(m["sem_limite_m"]),
-                    int(m["raio_da_selecao_px"]))
+                    int(m["raio_da_selecao_px"]), CopiaReduzida(**{k: str(v) for k, v in m["copia_reduzida"].items()}))
+    if "{peca}" not in leve.copia.nome_da_copia:
+        raise ValueError("modo_leve.copia_reduzida.nome_da_copia: precisa de {peca}")
     if leve.pontos.minimo < 1 or leve.pontos.maximo != 100:
         raise ValueError("modo_leve.pontos: vai de pelo menos 1 a 100")
     if leve.raio_da_selecao_px < 0:

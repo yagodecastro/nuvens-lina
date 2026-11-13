@@ -5,10 +5,11 @@
 - ao_vivo: as cinco telas do visor desenhadas como a 3D View, no shading escolhido para o visor.
 - renderizar: o que sai pelo motor da cena e cria coisas no arquivo: Renderizar a fita e as câmeras da cena.
 - marcas: as arestas da sala, a letra de cada parede e o teto, desenhados por cima da vista do olho do visor.
-- leve: os Pontos na janela, que desenham só uma parte dos pontos das nuvens na janela 3D, sem mudar o render.
-- modo_leve: o botão Modo leve, que desenha as nuvens sem efeito direto pela placa (desenho_na_placa) e reúne os Pontos na janela.
+- leve: os Pontos nas peças com efeito, a parte dos pontos das cópias reduzidas, sem mudar o render.
+- modo_leve: o botão Modo leve, que desenha as nuvens sem efeito direto pela placa (desenho_na_placa) e as com efeito por uma
+  cópia reduzida (copia_reduzida).
 - selecao_na_placa: o clique que seleciona a peça desenhada pela placa, com o Modo leve ligado.
-- opcoes: as escolhas do Modo leve e dos Pontos na janela, guardadas nas cenas do arquivo.
+- opcoes: as escolhas do Modo leve e dos Pontos nas peças com efeito, guardadas nas cenas do arquivo.
 
 Uma parte nova (por exemplo a trava das tomadas no Gitea) entra como outro módulo nesta lista.
 """

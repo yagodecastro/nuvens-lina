@@ -41,6 +41,7 @@ class Painel:
     desligando: str             # com {feitas} e {total}
     contagem_placa: str         # uma linha por estado, com {quantas}: quantas peças estão nele
     contagem_gn: str
+    contagem_copias: str
     contagem_ocultas: str
 
 
@@ -138,7 +139,7 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
              _vetor(s["cor_da_barra"], 4), int(s["tamanho_px"]), int(s["margem_px"]), int(s["preenchimento_px"]),
              _vetor(s["cor_do_texto"], 4), _vetor(s["cor_do_fundo"], 4)),  # type: ignore[arg-type]
         Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"]),
-               str(e["desligando"]), str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_ocultas"])),
+               str(e["desligando"]), str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_copias"]), str(e["contagem_ocultas"])),
         {str(k): str(v) for k, v in p["motivos"].items()})
     if resultado.luzes_maximas < 1 or resultado.planos_maximos < 1 or resultado.ubos_em_anel < 1:
         raise ValueError("modo_leve.placa: luzes_maximas, planos_maximos e ubos_em_anel precisam ser pelo menos 1")

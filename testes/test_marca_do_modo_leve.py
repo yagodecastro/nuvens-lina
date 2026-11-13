@@ -23,3 +23,22 @@ def test_marca_gravada_no_arquivo_volta_igual_ao_ler() -> None:
               "chao [sao-jose/chao.blend]": marca.Marca("vinculada", oculto=False)}
     assert marca.ler(marca.escrever(marcas)) == marcas
     assert marca.ler(None) == {}
+
+
+def test_peca_em_copia_reduzida_religa_so_os_efeitos_que_o_modo_leve_desligou() -> None:
+    antes = marca.Marca("override", desligados=("Desfazer", "Esticar"))
+    aplicada = marca.Agora(False, "BOUNDS", False, {"Desfazer": False, "Esticar": False, "Pintar": False})
+    assert marca.parece_aplicada(antes, aplicada)
+    assert marca.o_que_devolver(antes, aplicada) == marca.Devolucao(modificador=True, display="TEXTURED",
+                                                                    religar=("Desfazer", "Esticar"))
+    # O artista religou o Esticar à mão: a peça não parece mais aplicada, e ele não volta pela marca.
+    mexida = marca.Agora(False, "BOUNDS", False, {"Desfazer": False, "Esticar": True})
+    assert not marca.parece_aplicada(antes, mexida)
+    assert marca.o_que_devolver(antes, mexida).religar == ("Desfazer",)
+
+
+def test_marca_de_antes_da_copia_reduzida_le_sem_desligados() -> None:
+    antiga = '{"capela": {"modo": "override", "modificador": true, "display": "TEXTURED", "oculto": false}}'
+    assert marca.ler(antiga) == {"capela": marca.Marca("override")}
+    nova = {"hangar": marca.Marca("override", desligados=("Desfazer",))}
+    assert marca.ler(marca.escrever(nova)) == nova
