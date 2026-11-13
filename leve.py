@@ -1,33 +1,35 @@
-"""Pontos nas peças com efeito: com o Modo leve ligado, a janela 3D desenha só uma parte dos pontos das peças que continuam no
-Geometry Nodes (as com efeito, a em edição, a só vinculada selecionada). As outras vão pela placa (`modo_leve.py`), com a
-densidade pela distância. Com o Modo leve desligado, nada é reduzido: a janela mostra tudo como no render. O render (F12,
-render.py e Renderizar a fita, do visor) nunca muda: lá vale só a entrada `Pontos no render (%)` de cada peça.
+"""Pontos nas peças com efeito: com o Modo leve ligado, a parte dos pontos da cópia reduzida que a janela 3D desenha no lugar
+de cada peça com efeito (`copia_reduzida.py`, desde a 1.17.0). As peças sem efeito vão pela placa (`modo_leve.py`), com a
+densidade pela distância. Em 100%, as peças com efeito ficam inteiras, sem cópia. Com o Modo leve desligado, nada é
+reduzido: a janela mostra tudo como no render. O render (F12, render.py e Renderizar a fita, do visor) nunca muda: lá vale
+só a entrada `Pontos no render (%)` de cada peça.
 
 O controle, com nome, limites e valor de partida no dados.json (`modo_leve.pontos`), fica no painel do Modo leve. Até a 1.14,
 eram os *Pontos na janela*, com botão próprio no cabeçalho e valendo também sem o Modo leve; a propriedade do Window Manager
-manteve o nome (`pontos_na_janela`), para o valor guardado nos arquivos continuar valendo.
+manteve o nome (`pontos_na_janela`), para o valor guardado nos arquivos continuar valendo. Mudar o valor avisa o Modo leve
+(`ao_mudar_os_pontos`), que refaz as cópias.
 
-O valor vai para uma propriedade da cena (`propriedade_da_cena`), que o grupo de cada peça lê por drivers
-(pontos.reduzir_na_janela, no nuvens-blender). Assim o complemento não mexe na peça, que chega vinculada da biblioteca, nem na
-tomada do artista. Sem a propriedade (Blender sem o complemento, Modo leve desligado ou 100%), a peça aparece inteira. Ela sai
-das cenas antes de salvar e volta logo depois: sem o complemento, a tomada abre inteira. As propriedades do foco
-(`propriedades_da_cena`), que a 1.13 gravava, são apagadas das cenas onde ainda estiverem. O controle fica no Window Manager, e
-a escolha do artista vai também para o arquivo (`opcoes.py`).
+Até a 1.16, o valor ia para uma propriedade da cena (`propriedade_da_cena`), que o grupo "Pontos da nuvem" lia por um driver
+para reduzir a peça na janela. Com a cópia reduzida, essa redução dobraria (a cópia sairia com a parte da parte): o
+complemento não grava mais a propriedade e a apaga das cenas onde ela ainda estiver (arquivos antigos), junto com as
+propriedades do foco (`propriedades_da_cena`), que a 1.13 gravava. Sem ela, o grupo deixa a peça inteira. A escolha do
+artista vai para o arquivo (`opcoes.py`).
 """
 from collections.abc import Callable
 
 import bpy
 
 from . import dados, opcoes
-from .desenho_na_placa import PROPRIEDADE_DO_BOTAO as MODO_LEVE
 from .desenho_na_placa import PROPRIEDADE_DOS_PONTOS_NA_JANELA as PONTOS
 from .opcoes import Propriedade
 
 LEVE = dados.modo_leve()
 PROPRIEDADES = LEVE.propriedades_da_cena
-TODAS = (LEVE.propriedade_da_cena, *PROPRIEDADES.values())
+ANTIGAS = (LEVE.propriedade_da_cena, *PROPRIEDADES.values())
 CONTROLES = {PONTOS: LEVE.pontos}
 NO_ARQUIVO = tuple(CONTROLES)   # o que o arquivo guarda (opcoes.py)
+# Quem a mudança do controle avisa (o `modo_leve` põe aqui o `reclassificar`, que refaz as cópias).
+ao_mudar_os_pontos: Callable[[], None] | None = None
 
 
 def redesenhar() -> None:
@@ -37,65 +39,34 @@ def redesenhar() -> None:
                 area.tag_redraw()
 
 
-def grupos_com_modo_leve() -> list[bpy.types.NodeTree]:
-    """Os grupos de pontos carregados (das peças vinculadas ou locais) que obedecem ao controle."""
-    return [g for g in bpy.data.node_groups if g.bl_idname == "GeometryNodeTree" and LEVE.nome_do_no in g.nodes]
+def fracao_das_copias(gerenciador: bpy.types.WindowManager) -> float:
+    """A parte dos pontos da cópia reduzida, de 0 a 1; 1 é sem cópia."""
+    return getattr(gerenciador, PONTOS) / 100
 
 
-def valores(gerenciador: bpy.types.WindowManager) -> dict[str, float | list[float]]:
-    """O que vai para as cenas; vazio sem redução ou com o Modo leve desligado (também enquanto ele desliga)."""
-    if not getattr(gerenciador, MODO_LEVE):
-        return {}
-    geral = gerenciador.pontos_na_janela / 100
-    return {} if geral >= 1 else {LEVE.propriedade_da_cena: geral}
-
-
-def _igual(guardado: object, valor: float | list[float]) -> bool:
-    return (list(guardado) if hasattr(guardado, "__len__") else guardado) == valor
-
-
-def gravar_nas_cenas(v: dict[str, float | list[float]]) -> None:
-    """Deixa em cada cena só as propriedades de `v`, com esses valores, e avisa o Blender para refazer as peças na janela.
-    Sem mudança, não avisa, para não refazer as peças à toa."""
+def apagar_das_cenas() -> None:
+    """Apaga das cenas do arquivo as propriedades que as versões até a 1.16 gravavam. O driver do grupo dos pontos só relê o
+    valor com a cena e o grupo marcados (medido sem janela em 09/11/2026), então os dois são avisados."""
     mudou = False
     for cena in bpy.data.scenes:
         if cena.library is not None:
             continue
-        for nome in TODAS:
-            if nome not in v and nome in cena:
-                del cena[nome]
-                mudou = True
-            elif nome in v and (nome not in cena or not _igual(cena[nome], v[nome])):
-                cena[nome] = v[nome]
-                mudou = True
-        if mudou:
+        for nome in [n for n in ANTIGAS if n in cena]:
+            del cena[nome]
             cena.update_tag()
+            mudou = True
     if not mudou:
         return
-    # Propriedade gravada pelo Python não avisa o Blender sozinha. Medido sem janela em 09/11/2026: só com a cena e os grupos
-    # das peças marcados o driver relê o valor a cada mudança; marcar só um dos dois não basta.
-    for grupo in grupos_com_modo_leve():
-        grupo.update_tag()
-
-
-def aplicar() -> None:
-    gravar_nas_cenas(valores(bpy.context.window_manager))
+    for grupo in bpy.data.node_groups:
+        if grupo.bl_idname == "GeometryNodeTree" and LEVE.nome_do_no in grupo.nodes:
+            grupo.update_tag()
     redesenhar()
 
 
 def _ao_mudar(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
     opcoes.guardar(gerenciador, NO_ARQUIVO)
-    aplicar()
-
-
-@bpy.app.handlers.persistent
-def _antes_de_salvar(_arquivo: str, _grafo: object = None) -> None:
-    gravar_nas_cenas({})
-
-
-@bpy.app.handlers.persistent
-def _depois_de_salvar(_arquivo: str, _grafo: object = None) -> None:
-    aplicar()
+    if ao_mudar_os_pontos is not None:
+        ao_mudar_os_pontos()
 
 
 @bpy.app.handlers.persistent
@@ -105,19 +76,16 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     guardados = opcoes.ler(bpy.context.scene, NO_ARQUIVO)
     for nome, valor in guardados.items():
         if getattr(gerenciador, nome) != valor:
-            setattr(gerenciador, nome, valor)   # o update grava nas cenas
-    aplicar()
+            setattr(gerenciador, nome, valor)
+    apagar_das_cenas()
 
 
 def desenhar_controles(layout: bpy.types.UILayout, contexto: bpy.types.Context) -> None:
     layout.prop(contexto.window_manager, PONTOS, slider=True)
-    if not grupos_com_modo_leve():
-        layout.label(text="As peças desta cena são de antes deste controle", icon="INFO")
 
 
 UNIDADES = {PONTOS: "PERCENTAGE"}
-HANDLERS = ((bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar),
-            (bpy.app.handlers.load_post, _ao_abrir))
+HANDLERS = ((bpy.app.handlers.load_post, _ao_abrir),)
 
 
 def definicoes(ao_mudar: Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None) -> dict[str, Propriedade]:
@@ -127,8 +95,8 @@ def definicoes(ao_mudar: Callable[[bpy.types.WindowManager, bpy.types.Context], 
             for nome, c in CONTROLES.items()}
 
 
-def _aplicar_ao_ligar() -> None:
-    aplicar()
+def _apagar_ao_ligar() -> None:
+    apagar_das_cenas()
 
 
 def register() -> None:
@@ -136,14 +104,12 @@ def register() -> None:
         setattr(bpy.types.WindowManager, nome, definicao)
     for lista, funcao in HANDLERS:
         lista.append(funcao)
-    # Ao ligar o complemento com um arquivo já aberto (instalar ou atualizar a extensão), nenhum load_post roda: sem isto, os
-    # pontos só voltavam à cena quando o artista mexia no controle.
-    bpy.app.timers.register(_aplicar_ao_ligar, first_interval=0.0)
+    # Ao ligar o complemento com um arquivo já aberto (instalar ou atualizar a extensão), nenhum load_post roda.
+    bpy.app.timers.register(_apagar_ao_ligar, first_interval=0.0)
 
 
 def unregister() -> None:
     for lista, funcao in HANDLERS:
         lista.remove(funcao)
-    gravar_nas_cenas({})
     for nome in NO_ARQUIVO:
         delattr(bpy.types.WindowManager, nome)

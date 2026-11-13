@@ -1,4 +1,4 @@
-"""As escolhas do artista no Modo leve e nos Pontos na janela, guardadas no arquivo.
+"""As escolhas do artista no Modo leve e nos Pontos nas peças com efeito, guardadas no arquivo.
 
 Os controles continuam no Window Manager, que vale para a sessão e para todas as cenas do arquivo. A cada mudança, `leve` e
 `modo_leve` passam o valor também à `PropertyGroup` `opcoes_da_janela` de cada cena do arquivo, que o Blender grava no
