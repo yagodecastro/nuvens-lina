@@ -440,6 +440,7 @@ def _passo() -> None:
     escondidas = _colecoes_escondidas(camada)
     olhos = _olhos()
     vistos: set[str] = set()
+    guardadas = _marcas(camada)
     luzes: list[bpy.types.Object] = []
     # Lista à parte, sem as cópias: decidir uma peça pode apagar a cópia dela, que está na mesma camada de vista.
     for objeto in [o for o in camada.objects if not copia_reduzida.e_copia(o)]:
@@ -455,6 +456,10 @@ def _passo() -> None:
         peca = _M.pecas.get(nome)
         if peca is None:
             peca = _M.pecas[nome] = Peca(nome, objeto, _modo_de_edicao(objeto))
+            # A peça que um desfazer trouxe de volta aplicada (a liberação desfeita devolve a vinculada com o olho fechado)
+            # tem a marca na camada: o Modo leve a retoma, senão ela ficaria oculta.
+            peca.marca = guardadas.get(nome)
+            peca.aplicado = peca.marca is not None and _parece_aplicado(peca)
         peca.objeto = objeto
         _M.em_curso = nome
         _decidir(peca, modificador, escondidas, olhos)
@@ -463,8 +468,15 @@ def _passo() -> None:
     for nome in [n for n in _M.pecas if n not in vistos]:
         peca = _M.pecas[nome]
         try:
-            peca.objeto.name   # noqa: B018  (só para saber se o objeto ainda existe)
+            em_cena = bool(peca.objeto.users_scene)
         except ReferenceError:
+            desenho_na_placa.liberar(nome)
+            del _M.pecas[nome]
+            continue
+        if not em_cena:
+            # Saiu de todas as cenas: a vinculada que o artista liberou (Library Override), trocada pela liberada. Deixa a
+            # placa e o painel; o olho fechado foi junto com a base dela.
+            _devolver(peca)
             desenho_na_placa.liberar(nome)
             del _M.pecas[nome]
             continue
