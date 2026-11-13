@@ -284,7 +284,10 @@ def _valor(v: object) -> object:
 
 def _campos_do_modificador(modificador: bpy.types.Modifier) -> tuple[object, ...]:
     if modificador.type == "NODES":
-        entradas = modificador.properties.inputs
+        # Grupo sem entradas (o "Pontos da nuvem" antigo do avião): o Blender dá NodesModifierPropertiesEmpty, sem `inputs`.
+        entradas = getattr(modificador.properties, "inputs", None)
+        if entradas is None:
+            return (_valor(modificador.node_group),)
         return (_valor(modificador.node_group),
                 *((p.identifier, _valor(getattr(getattr(entradas, p.identifier), "value", None)),
                    getattr(getattr(entradas, p.identifier), "attribute_name", ""))
