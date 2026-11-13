@@ -105,7 +105,7 @@ def caixa(nome: str, objeto: bpy.types.Object) -> tuple[np.ndarray, np.ndarray]:
         return guardada[1], guardada[2]
     if o[1] == 0:
         raise ValueError(f"{nome}: a peça não tem pontos")
-    posicao = pontos_da_peca.ler(objeto.data, "position")
+    posicao = pontos_da_peca.posicoes(objeto.data)
     _caixas[nome] = (o, posicao.min(0), posicao.max(0))
     return _caixas[nome][1], _caixas[nome][2]
 

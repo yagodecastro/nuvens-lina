@@ -23,6 +23,22 @@ def e_nativa(objeto: bpy.types.Object) -> bool:
     return objeto.type == PLACA.tipo_da_peca_nativa and PLACA.atributo_da_cor in objeto.data.attributes
 
 
+def modificador_dos_pontos(objeto: bpy.types.Object) -> bpy.types.NodesModifier | None:
+    """O "Pontos da nuvem" da peça antiga; None na nativa e em qualquer objeto que não seja malha."""
+    if objeto.type != "MESH":
+        return None
+    for modificador in objeto.modifiers:
+        if modificador.type == "NODES" and modificador.node_group is not None \
+                and modificador.node_group.name.startswith(PLACA.nome_do_grupo):
+            return modificador
+    return None
+
+
+def e_peca(objeto: bpy.types.Object) -> bool:
+    """Se o objeto é uma peça (malha antiga com modificador ou nuvem nativa)."""
+    return modificador_dos_pontos(objeto) is not None or e_nativa(objeto)
+
+
 def quantos(dados: Dados) -> int:
     """Os pontos da peça: os vértices da malha ou os pontos da nuvem."""
     return len(dados.points) if isinstance(dados, bpy.types.PointCloud) else len(dados.vertices)
@@ -52,6 +68,23 @@ def ler(dados: Dados, nome: str, escolhidos: np.ndarray | None = None, cor_em_sr
     atributo.data.foreach_get(campo, tudo)
     tudo = tudo.reshape(-1, por_ponto)
     return tudo if escolhidos is None else tudo[escolhidos]
+
+
+def posicoes(dados: Dados, escolhidos: np.ndarray | None = None) -> np.ndarray:
+    """As posições dos pontos (n, 3)."""
+    return ler(dados, "position", escolhidos=escolhidos)
+
+
+def cores(dados: Dados, escolhidos: np.ndarray | None = None, cor_em_srgb: bool = True) -> np.ndarray:
+    """A cor de cada ponto (n, 4). Com `cor_em_srgb=True`, lê a cor em sRGB."""
+    return ler(dados, PLACA.atributo_da_cor, escolhidos=escolhidos, cor_em_srgb=cor_em_srgb)
+
+
+def raios(dados: Dados, escolhidos: np.ndarray | None = None) -> np.ndarray | None:
+    """O atributo de raio de cada ponto (n,), se existir (na nativa); None na antiga."""
+    if isinstance(dados, bpy.types.PointCloud) or PLACA.atributo_do_raio in dados.attributes:
+        return ler(dados, PLACA.atributo_do_raio, escolhidos=escolhidos).ravel()
+    return None
 
 
 def gravar(dados: Dados, nome: str, tipo: str, valores: np.ndarray) -> None:

@@ -359,9 +359,9 @@ def preparar(nome: str, objeto: bpy.types.Object) -> None:
     nuvem = objeto.data
     if pontos_da_peca.quantos(nuvem) == 0:
         raise ValueError(f"{nome}: a peça não tem pontos")
-    posicao = pontos_da_peca.ler(nuvem, "position")
-    cor = pontos_da_peca.ler(nuvem, PLACA.atributo_da_cor, cor_em_srgb=True)
-    raio = pontos_da_peca.ler(nuvem, PLACA.atributo_do_raio).ravel() if pontos_da_peca.e_nativa(objeto) else None
+    posicao = pontos_da_peca.posicoes(nuvem)
+    cor = pontos_da_peca.cores(nuvem, cor_em_srgb=True)
+    raio = pontos_da_peca.raios(nuvem) if pontos_da_peca.e_nativa(objeto) else None
     lida = _Lida(_chave(objeto), posicao, cor, (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF,
                  raio)
     liberar(nome)
