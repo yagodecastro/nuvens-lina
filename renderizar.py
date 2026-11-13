@@ -17,7 +17,7 @@ import tempfile
 import bpy
 import numpy as np
 
-from . import marcadores, pecas_em_disco, visor
+from . import marcadores, visor
 from .visor import SALA, VISOR
 
 
@@ -132,23 +132,12 @@ class SALA_OT_renderizar_fita(bpy.types.Operator):
                       "Com o Cycles, pode levar minutos")
 
     def execute(self, contexto: bpy.types.Context) -> set[str]:
-        faltam = pecas_em_disco.niveis_que_faltam(contexto.scene)
-        pontos: dict[str, int] = {}
-        contar = pecas_em_disco.contador_do_render(pontos)
-        bpy.app.handlers.frame_change_post.append(contar)
         try:
             imagem = renderizar_a_fita(contexto.scene)
         except RuntimeError as erro:
             self.report({"ERROR"}, str(erro))
             return {"CANCELLED"}
-        finally:
-            bpy.app.handlers.frame_change_post.remove(contar)
         mostrar(contexto, imagem)
-        sem_pontos = sorted(nome for nome, quantos in pontos.items() if quantos == 0)
-        if faltam:
-            self.report({"WARNING"}, f"Peças em disco sem o arquivo de um nível: {'; '.join(faltam)}")
-        if sem_pontos:
-            self.report({"WARNING"}, f"Peças em disco com 0 pontos no render: {', '.join(sem_pontos)}")
         return {"FINISHED"}
 
 
