@@ -84,6 +84,10 @@ class _Estado:
     pecas: dict[str, Peca] = None   # type: ignore[assignment]
     ocupado: bool = False
     com_handlers: bool = False
+    desligando: bool = False        # o botão foi desligado e as peças voltam ao Geometry Nodes uma por vez
+    progresso: float = 1.0          # a parte dos pontos que a vista pede e já está na placa (ver `_medir_o_progresso`)
+    feitas: int = 0                 # ao desligar: as peças já devolvidas e o total
+    total: int = 0
 
 
 _M = _Estado(pecas={})
@@ -381,7 +385,7 @@ def _passo() -> None:
 
 def reclassificar() -> None:
     """Classifica de novo as peças e entrega ao desenho as que vão pela placa. Sem efeito com o Modo leve desligado."""
-    if not _M.ligado or _M.ocupado:
+    if not _M.ligado or _M.ocupado or _M.desligando:
         return
     _M.ocupado = True
     try:
@@ -432,11 +436,34 @@ def _pontos_pedidos(peca: Peca, olhos: list[np.ndarray], da_janela: float) -> in
 
 
 def _carregar_uma() -> float | None:
-    """Um passo do envio à placa, a cada `intervalo_da_carga_s`: recolhe as peças preparadas em segundo plano, começa o preparo
-    de uma peça nova (ler a malha é o único passo pesado na linha principal, uma vez por peça) e manda um pedaço da peça que
-    mais precisa de pontos."""
-    if not _M.ligado:
+    """Um passo do envio à placa, a cada `intervalo_da_carga_s`, e a medida do progresso, que o selo e o painel mostram."""
+    if not _M.ligado or _M.desligando:
         return None
+    mudou = _passo_da_carga()
+    progresso = _medir_o_progresso(_olhos(), desenho_na_placa.parte_da_janela())
+    if mudou or progresso != _M.progresso:
+        _M.progresso = progresso
+        _redesenhar()
+    return PLACA.intervalo_da_carga_s
+
+
+def _medir_o_progresso(olhos: list[np.ndarray], da_janela: float) -> float:
+    """A parte dos pontos que a vista pede e já está na placa, na média das peças que vão a ela; a peça ainda em preparo conta
+    zero. Volta a cair quando a vista se aproxima e pede mais pontos."""
+    partes: list[float] = []
+    for peca in _M.pecas.values():
+        if not peca.visivel or (peca.destino != "placa" and peca.motivo != "carregando"):
+            continue
+        if not desenho_na_placa.preparada(peca.nome, peca.objeto):
+            partes.append(0.0)
+            continue
+        partes.append(min(1.0, desenho_na_placa.pontos_enviados(peca.nome) / _pontos_pedidos(peca, olhos, da_janela)))
+    return sum(partes) / len(partes) if partes else 1.0
+
+
+def _passo_da_carga() -> bool:
+    """Recolhe as peças preparadas em segundo plano, começa o preparo de uma peça nova (ler a malha é o único passo pesado na
+    linha principal, uma vez por peça) ou manda um pedaço da peça que mais precisa de pontos. Diz se algo mudou na placa."""
     mudou = False
     desenho_na_placa.dar_vez_ao_preparo()
     for nome, erro in desenho_na_placa.recolher():
@@ -456,7 +483,7 @@ def _carregar_uma() -> float | None:
             traceback.print_exc()
             alvo.motivo, alvo.detalhe = "erro", f"{type(erro).__name__}: {erro}"
         reclassificar()
-        return PLACA.intervalo_da_carga_s
+        return True
     olhos, da_janela = _olhos(), desenho_na_placa.parte_da_janela()
     pedidos: dict[str, int] = {}
     faltas: list[tuple[float, Peca]] = []
@@ -480,9 +507,7 @@ def _carregar_uma() -> float | None:
                 peca.motivo, peca.detalhe = "sem_espaco", ""
         if primeira:
             reclassificar()
-    if mudou:
-        _redesenhar()
-    return PLACA.intervalo_da_carga_s
+    return mudou
 
 
 def _redesenhar() -> None:
@@ -572,7 +597,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     desenho_na_placa.liberar_tudo()
     selecao_na_placa.devolver_todas()
     _tirar_handlers()
-    _M.ligado = False
+    _M.ligado = _M.desligando = False
     gerenciador = bpy.context.window_manager
     for nome, valor in escolhas.items():
         if getattr(gerenciador, nome) != valor:
@@ -621,23 +646,67 @@ def _comecar() -> None:
 
 
 def _parar() -> None:
-    """Desliga: devolve o que mudou nas peças e solta a placa."""
+    """Desliga de uma vez: devolve o que mudou nas peças e solta a placa. O botão desliga aos poucos (`_comecar_a_desligar`);
+    este é o fim dele e o caminho de descarregar o complemento."""
     _devolver_tudo()
     selecao_na_placa.devolver_todas()
     _M.pecas.clear()
     _M.ligado = False
+    _M.desligando = False   # o `_devolver_uma` que ainda estiver registrado para sozinho
     _tirar_handlers()
     desenho_na_placa.liberar_tudo()
+    _redesenhar()
+
+
+def _comecar_a_desligar() -> None:
+    """O botão desligado: as peças voltam ao Geometry Nodes uma por vez (`_devolver_uma`), porque devolver todas no mesmo
+    instante faz o Blender calcular todas juntas e pode fechá-lo por falta de memória. Até voltar, cada peça segue pela placa;
+    as que não estavam nela saem já. A carga para sozinha (`_carregar_uma` vê o `desligando`)."""
+    _M.desligando = True
+    for nome in [n for n, p in _M.pecas.items() if not p.aplicado]:
+        desenho_na_placa.liberar(nome)
+        del _M.pecas[nome]
+    _M.feitas, _M.total = 0, len(_M.pecas)
+    if not bpy.app.timers.is_registered(_devolver_uma):
+        bpy.app.timers.register(_devolver_uma, first_interval=0.0, persistent=True)
+    _redesenhar()
+
+
+def _devolver_uma() -> float | None:
+    """Devolve uma peça ao Geometry Nodes e solta os pedaços dela na placa; sem peça a devolver, termina de desligar."""
+    if not _M.desligando:
+        return None
+    peca = next((p for p in _M.pecas.values() if p.aplicado), None)
+    if peca is None:
+        _parar()
+        return None
+    _devolver(peca)
+    desenho_na_placa.liberar(peca.nome)
+    del _M.pecas[peca.nome]
+    _M.feitas += 1
+    _redesenhar()
+    return PLACA.intervalo_ao_desligar_s
+
+
+def _retomar() -> None:
+    """O botão ligado de novo antes de terminar de desligar: as peças que ainda estão na placa ficam, e as já devolvidas voltam
+    a ser carregadas."""
+    _M.desligando = False
+    if not bpy.app.timers.is_registered(_carregar_uma):
+        bpy.app.timers.register(_carregar_uma, first_interval=PLACA.intervalo_da_carga_s, persistent=True)
+    reclassificar()
     _redesenhar()
 
 
 def _ao_mudar_o_botao(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
     opcoes.guardar(gerenciador, (PROPRIEDADE_DO_BOTAO,))
     ligado = bool(getattr(gerenciador, PROPRIEDADE_DO_BOTAO))
-    if ligado and not _M.ligado:
+    if ligado and _M.desligando:
+        _retomar()
+    elif ligado and not _M.ligado:
         _comecar()
-    elif not ligado and _M.ligado:
-        _parar()
+    elif not ligado and _M.ligado and not _M.desligando:
+        _comecar_a_desligar()
 
 
 def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
@@ -661,8 +730,11 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
         return
     estados = estado_das_pecas()
     carregando = sum(1 for p in _M.pecas.values() if p.motivo == "carregando" and p.visivel)
-    if carregando:
-        layout.label(text=PLACA.painel.carregando.format(feitas=len(estados) - carregando, total=len(estados)), icon="TIME")
+    if _M.desligando:
+        layout.progress(factor=_M.feitas / max(_M.total, 1), type="BAR",
+                        text=PLACA.painel.desligando.format(feitas=_M.feitas, total=_M.total))
+    elif carregando or _M.progresso < 1:
+        layout.progress(factor=_M.progresso, type="BAR", text=f"{PLACA.painel.carregando} {round(_M.progresso * 100)}%")
     motivos = [p.motivo for p in _M.pecas.values()]
     placa, ocultas = motivos.count("placa"), motivos.count("oculta")
     contagens = layout.column(align=True)
@@ -725,12 +797,19 @@ def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
 
 
 def _desenhar_o_selo() -> None:
-    """O selo fixo no canto da 3D View enquanto o Modo leve está ligado."""
+    """O selo fixo no canto da 3D View enquanto o Modo leve está ligado. Enquanto faltam pontos para a vista, ou enquanto as
+    peças voltam ao Geometry Nodes, diz isso e ganha uma barra de progresso na borda de baixo."""
     if not _M.ligado:
         return
     selo = PLACA.selo
+    if _M.desligando:
+        texto, barra = selo.texto_desligando.format(feitas=_M.feitas, total=_M.total), _M.feitas / max(_M.total, 1)
+    elif _M.progresso < 1:
+        texto, barra = selo.texto_carregando.format(porcentagem=round(_M.progresso * 100)), _M.progresso
+    else:
+        texto, barra = selo.texto, None
     blf.size(0, selo.tamanho_px)
-    largura, altura = blf.dimensions(0, selo.texto)
+    largura, altura = blf.dimensions(0, texto)
     x, y = selo.margem_px, selo.margem_px
     p = selo.preenchimento_px
     sombreador = gpu.shader.from_builtin("UNIFORM_COLOR")
@@ -740,9 +819,15 @@ def _desenhar_o_selo() -> None:
     sombreador.bind()
     sombreador.uniform_float("color", selo.cor_do_fundo)
     lote.draw(sombreador)
+    if barra is not None:
+        fim = x - p + (largura + 2 * p) * barra
+        cheia = batch_for_shader(sombreador, "TRI_FAN", {"pos": [(x - p, y - p), (fim, y - p), (fim, y - p + selo.altura_da_barra_px),
+                                                               (x - p, y - p + selo.altura_da_barra_px)]})
+        sombreador.uniform_float("color", selo.cor_da_barra)
+        cheia.draw(sombreador)
     blf.color(0, *selo.cor_do_texto)
     blf.position(0, x, y, 0)
-    blf.draw(0, selo.texto)
+    blf.draw(0, texto)
     gpu.state.blend_set("NONE")
 
 
