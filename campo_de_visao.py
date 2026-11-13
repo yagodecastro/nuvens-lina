@@ -49,12 +49,13 @@ def sorte_de_cada_ponto(total: int, semente: int) -> np.ndarray:
     return (x >> np.uint32(16)).astype(np.uint16)
 
 
-def parte_pela_distancia(distancia_m: float, cheia_ate_m: float, parte_minima: float) -> float:
-    """A parte dos pontos que aparece a esta distância do olho: todos até `cheia_ate_m`, depois caindo com o quadrado da
-    distância (a mesma quantidade de pontos por pixel), até `parte_minima`. A mesma conta do shader."""
+def parte_pela_distancia(distancia_m: float, cheia_ate_m: float, parte_minima: float, parte_perto: float = 1.0) -> float:
+    """A parte dos pontos que aparece a esta distância do olho: `parte_perto` até `cheia_ate_m`, depois caindo com o quadrado
+    da distância (a mesma quantidade de pontos por pixel), até `parte_minima`, que não passa da de perto. A mesma conta do
+    shader."""
     if distancia_m <= cheia_ate_m:
-        return 1.0
-    return max(parte_minima, (cheia_ate_m / distancia_m) ** 2)
+        return parte_perto
+    return max(min(parte_minima, parte_perto), parte_perto * (cheia_ate_m / distancia_m) ** 2)
 
 
 def distancia_ate_a_caixa(olho: np.ndarray, cantos: np.ndarray) -> float:

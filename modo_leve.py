@@ -59,7 +59,7 @@ from .opcoes import Propriedade
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
 CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
-             desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA)
+             desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO)
 
 
 @dataclass
@@ -725,9 +725,12 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     coluna = layout.column()
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_ESCALA)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_LUZ)
-    coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_CHEIA)
-    coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA)
-    leve.desenhar_controles(coluna, contexto)
+    densidade = layout.column(align=True)
+    densidade.label(text=PLACA.titulo_da_densidade)
+    for nome in (desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
+                 desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA):
+        densidade.prop(gerenciador, nome)
+    leve.desenhar_controles(layout.column(), contexto)
     caixa = layout.box().column(align=True)
     for linha in (PLACA.painel.aviso_do_modo, PLACA.painel.aviso_da_luz):
         _texto_em_linhas(caixa, linha)
@@ -870,7 +873,7 @@ Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
 
 def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict[str, Propriedade]:
     """O botão e os controles do Modo leve, que o artista escolhe e o arquivo guarda, com nomes e partida do dados.json."""
-    escala, cheia, minima = PLACA.escala_do_ponto, PLACA.pela_distancia.cheia_ate_m, PLACA.pela_distancia.parte_minima
+    escala, pd = PLACA.escala_do_ponto, PLACA.pela_distancia
     return {
         PROPRIEDADE_DO_BOTAO: bpy.props.BoolProperty(name=PLACA.nome_do_botao, description=PLACA.descricao_do_botao,
                                                      default=False, update=ao_mudar_o_botao),
@@ -879,12 +882,11 @@ def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict
             update=ao_mudar_um_controle),
         desenho_na_placa.PROPRIEDADE_DA_LUZ: bpy.props.BoolProperty(
             name=PLACA.nome_da_luz, description=PLACA.descricao_da_luz, default=True, update=ao_mudar_um_controle),
-        desenho_na_placa.PROPRIEDADE_DA_CHEIA: bpy.props.FloatProperty(
-            name=cheia.nome, description=cheia.descricao, default=cheia.partida, min=cheia.minimo, max=cheia.maximo,
-            unit="LENGTH", update=ao_mudar_um_controle),
-        desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA: bpy.props.FloatProperty(
-            name=minima.nome, description=minima.descricao, default=minima.partida, min=minima.minimo, max=minima.maximo,
-            update=ao_mudar_um_controle),
+        **{nome: bpy.props.FloatProperty(name=c.nome, description=c.descricao, default=c.partida, min=c.minimo, max=c.maximo,
+                                         unit=unidade, update=ao_mudar_um_controle)
+           for nome, c, unidade in ((desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, pd.parte_perto, "NONE"),
+                                    (desenho_na_placa.PROPRIEDADE_DA_CHEIA, pd.cheia_ate_m, "LENGTH"),
+                                    (desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, pd.parte_minima, "NONE"))},
     }
 
 

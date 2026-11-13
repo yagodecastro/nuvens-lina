@@ -39,6 +39,7 @@ PROPRIEDADE_DA_ESCALA = "modo_leve_escala_do_ponto"
 PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
 PROPRIEDADE_DA_CHEIA = "modo_leve_cheia_ate_m"
 PROPRIEDADE_DA_PARTE_MINIMA = "modo_leve_parte_minima"
+PROPRIEDADE_DA_PARTE_PERTO = "modo_leve_parte_perto"
 PROPRIEDADE_DOS_PONTOS_NA_JANELA = "pontos_na_janela"   # leve.py
 
 
@@ -141,7 +142,7 @@ struct Parametros {{
   vec4 numero;       // a cor do número da peça, na seleção; a cor do contorno, no contorno
   vec4 ambiente;     // rgb: o céu, linear
   vec4 cima;         // xyz: o zênite, nas coordenadas da vista
-  vec4 densidade;    // x: cheia até (m); y: parte mínima; z: a parte da peça (Pontos no render)
+  vec4 densidade;    // x: perto até (m); y: parte mínima; z: a parte da peça (Pontos no render); w: parte de perto
   vec4 luzes[{2 * PLACA.luzes_maximas}];   // por luz: [xyz posição ou direção na vista, w 1 se é sol], [rgb cor vezes força]
   vec4 planos[{PLACA.planos_maximos}];
 }};
@@ -168,8 +169,9 @@ void main()
   }}
   vec4 v = parametros.vista * mundo;
   float longe = max(length(v.xyz), 1e-4);
-  float pela_distancia = longe <= parametros.densidade.x ? 1.0
-      : max(parametros.densidade.y, (parametros.densidade.x / longe) * (parametros.densidade.x / longe));
+  float pela_distancia = longe <= parametros.densidade.x ? parametros.densidade.w
+      : max(min(parametros.densidade.y, parametros.densidade.w),
+            parametros.densidade.w * (parametros.densidade.x / longe) * (parametros.densidade.x / longe));
   if (pos.w >= pela_distancia * parametros.densidade.z) {{
     recortado = true;
   }}
@@ -453,10 +455,12 @@ def caixa_carregada(nome: str) -> tuple[np.ndarray, np.ndarray] | None:
     return None if c is None else (c.minimo, c.maximo)
 
 
-def pela_distancia() -> tuple[float, float]:
-    """Os controles do painel: até quantos metros do olho aparecem todos os pontos e a parte mínima de longe, de 0 a 1."""
+def pela_distancia() -> tuple[float, float, float]:
+    """Os controles do painel, na ordem de `campo_de_visao.parte_pela_distancia`: até quantos metros do olho vale a parte de
+    perto, a parte mínima de longe e a parte de perto, as duas de 0 a 1."""
     gerenciador = bpy.context.window_manager
-    return float(getattr(gerenciador, PROPRIEDADE_DA_CHEIA)), float(getattr(gerenciador, PROPRIEDADE_DA_PARTE_MINIMA)) / 100
+    return (float(getattr(gerenciador, PROPRIEDADE_DA_CHEIA)), float(getattr(gerenciador, PROPRIEDADE_DA_PARTE_MINIMA)) / 100,
+            float(getattr(gerenciador, PROPRIEDADE_DA_PARTE_PERTO)) / 100)
 
 
 def ambiente_da_cena(cena: bpy.types.Scene) -> tuple[float, float, float] | None:
@@ -530,7 +534,8 @@ def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: f
     v[_NUMERO:_NUMERO + 4] = PLACA.contorno.cor if contorno else campo_de_visao.numero_em_cor(numero) if selecao else (0.0, 0.0, 0.0, 0.0)
     v[_AMBIENTE:_AMBIENTE + 4] = (*ambiente, 0.0)
     v[_CIMA:_CIMA + 4] = (*(vista.matriz_da_vista.to_3x3() @ ZENITE), 0.0)
-    v[_DENSIDADE:_DENSIDADE + 4] = (*pela_distancia(), fracao, 0.0)
+    cheia, minima, perto = pela_distancia()
+    v[_DENSIDADE:_DENSIDADE + 4] = (cheia, minima, fracao, perto)
     for i, (onde, cor) in enumerate(luzes):
         v[_LUZES + 8 * i:_LUZES + 8 * i + 4] = onde
         v[_LUZES + 8 * i + 4:_LUZES + 8 * i + 8] = cor
@@ -565,7 +570,7 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     planos = np.vstack([campo, recortes]) if len(recortes) else campo
 
     olho = np.asarray(vista.matriz_da_vista.inverted().translation, np.float64)
-    cheia, minima = pela_distancia()
+    cheia, minima, perto = pela_distancia()
     agora = time.monotonic()
     a_desenhar: list[tuple[int, Entrada, Carregada, Matrix, int]] = []
     for numero, (entrada, c) in enumerate(pecas, start=1):
@@ -578,7 +583,7 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         if campo_de_visao.caixa_fora(planos, cantos):
             continue
         parte = campo_de_visao.parte_pela_distancia(campo_de_visao.distancia_ate_a_caixa(olho, cantos), cheia,
-                                                    minima) * entrada.fracao
+                                                    minima, perto) * entrada.fracao
         quantos = min(campo_de_visao.pontos_ate(c.acumulado, parte), c.enviados)
         c.usada_em = agora
         a_desenhar.append((numero, entrada, c, modelo, max(quantos, 1)))
