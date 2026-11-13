@@ -87,18 +87,6 @@ def raios(dados: Dados, escolhidos: np.ndarray | None = None) -> np.ndarray | No
     return None
 
 
-def gravar_posicoes(dados: Dados, valores: np.ndarray) -> None:
-    gravar(dados, "position", "FLOAT_VECTOR", valores)
-
-
-def gravar_cores(dados: Dados, valores: np.ndarray, tipo: str = "BYTE_COLOR") -> None:
-    gravar(dados, PLACA.atributo_da_cor, tipo, valores)
-
-
-def gravar_raios(dados: Dados, valores: np.ndarray) -> None:
-    gravar(dados, PLACA.atributo_do_raio, "FLOAT", valores)
-
-
 def gravar(dados: Dados, nome: str, tipo: str, valores: np.ndarray) -> None:
     """Grava um atributo de ponto, criando-o se a peça ainda não o tem."""
     atributo = dados.attributes.get(nome)

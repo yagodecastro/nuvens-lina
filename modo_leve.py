@@ -120,10 +120,6 @@ _desenhos: list[tuple[type, object]] = []
 
 # ---- o que é uma peça ----
 
-def _modificador_dos_pontos(objeto: bpy.types.Object) -> bpy.types.NodesModifier | None:
-    return pontos_da_peca.modificador_dos_pontos(objeto)
-
-
 def _entrada(modificador: bpy.types.NodesModifier, nome: str) -> float | None:
     """O valor de uma entrada do modificador pelo nome que o artista vê; None se o grupo não tem a entrada (peça de antes)."""
     grupo = modificador.node_group
@@ -136,10 +132,6 @@ def _entrada(modificador: bpy.types.NodesModifier, nome: str) -> float | None:
         return None
     entrada = getattr(modificador.properties.inputs, identificador, None)
     return None if entrada is None else float(entrada.value)
-
-
-def _e_peca(objeto: bpy.types.Object) -> bool:
-    return pontos_da_peca.e_peca(objeto)
 
 
 def _efeitos_ligados(objeto: bpy.types.Object, dos_pontos: bpy.types.Modifier | None) -> tuple[str, ...]:
@@ -176,7 +168,7 @@ def _aparece(objeto: bpy.types.Object, peca: Peca | None, escondidas: set[str]) 
 
 def _agora(objeto: bpy.types.Object, camada: bpy.types.ViewLayer | None = None) -> Agora:
     """Os campos que o Modo leve muda, como a peça está; o olho, na `camada` (sem ela, na camada de vista aberta)."""
-    modificador = _modificador_dos_pontos(objeto)
+    modificador = pontos_da_peca.modificador_dos_pontos(objeto)
     return Agora(None if modificador is None else modificador.show_viewport, objeto.display_type, objeto.hide_get(view_layer=camada),
                  {m.name: m.show_viewport for m in objeto.modifiers if m != modificador})
 
@@ -184,7 +176,7 @@ def _agora(objeto: bpy.types.Object, camada: bpy.types.ViewLayer | None = None) 
 def _por(objeto: bpy.types.Object, devolucao: Devolucao, camada: bpy.types.ViewLayer | None = None) -> None:
     if devolucao.oculto is not None:
         objeto.hide_set(devolucao.oculto, view_layer=camada)
-    modificador = _modificador_dos_pontos(objeto)
+    modificador = pontos_da_peca.modificador_dos_pontos(objeto)
     if devolucao.modificador is not None and modificador is not None:
         modificador.show_viewport = devolucao.modificador
     if devolucao.display is not None:
@@ -437,7 +429,7 @@ def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier | None, efei
 def _pedido_de_copia(peca: Peca) -> copia_reduzida.Pedido:
     """A cópia liga o que a peça tinha ligado antes de o Modo leve desligar e mostra a peça como ela era."""
     marca = _marca_de(peca)
-    dos_pontos = _modificador_dos_pontos(peca.objeto)
+    dos_pontos = pontos_da_peca.modificador_dos_pontos(peca.objeto)
     ligar = set(marca.desligados) | ({dos_pontos.name} if dos_pontos is not None and marca.modificador else set())
     return copia_reduzida.Pedido(peca.objeto, frozenset(ligar), marca.display)
 
@@ -455,9 +447,9 @@ def _passo() -> None:
             if objeto.visible_get():
                 luzes.append(objeto)
             continue
-        if not _e_peca(objeto):
+        if not pontos_da_peca.e_peca(objeto):
             continue
-        modificador = _modificador_dos_pontos(objeto)
+        modificador = pontos_da_peca.modificador_dos_pontos(objeto)
         nome = objeto.name_full
         vistos.add(nome)
         peca = _M.pecas.get(nome)
@@ -693,7 +685,7 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
     for nome in list(_M.pecas):
         peca = _M.pecas[nome]
         objeto = objetos.get(nome)
-        if objeto is None or not _e_peca(objeto):
+        if objeto is None or not pontos_da_peca.e_peca(objeto):
             desenho_na_placa.liberar(nome)
             del _M.pecas[nome]
             continue
