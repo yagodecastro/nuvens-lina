@@ -21,7 +21,7 @@ se o botão deles está ligado, e `Pontos no render (%)`, a menor).
 """
 import time
 import zlib
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 import bpy
@@ -372,10 +372,19 @@ def _ordenar(lida: _Lida) -> Carregada:
     sorte = campo_de_visao.sorte_de_cada_ponto(total, lida.semente)
     ordem = np.argsort(sorte, kind="stable")
     minimo, maximo = lida.posicao.min(0), lida.posicao.max(0)
-    posicao = campo_de_visao.compactar(lida.posicao[ordem], minimo, maximo)
-    posicao[:, 3] = sorte[ordem]
-    cor = campo_de_visao.cor_em_bytes(lida.cor[ordem])
+    compacta = campo_de_visao.compactar(lida.posicao, minimo, maximo)
+    compacta[:, 3] = sorte
+    # Reordenar os dados já compactados, um inteiro de 8 ou 4 bytes por ponto, é bem mais rápido que reordenar os floats.
+    posicao = compacta.view(np.uint64).ravel()[ordem].view(np.uint16).reshape(-1, 4)
+    cor = campo_de_visao.cor_em_bytes(lida.cor).view(np.uint32).ravel()[ordem].view(np.uint8).reshape(-1, 4)
     return Carregada(lida.chave, total, minimo, maximo, posicao, cor, campo_de_visao.acumulado_da_sorte(sorte))
+
+
+def dar_vez_ao_preparo() -> None:
+    """Espera um pouco pelo preparo em segundo plano. A linha principal do Blender segura o Python enquanto não espera nada,
+    e a linha de fundo só anda nessas esperas."""
+    if _E.em_preparo:
+        wait(list(_E.em_preparo.values()), timeout=PLACA.espera_pelo_preparo_s)
 
 
 def recolher() -> list[tuple[str, Exception | None]]:

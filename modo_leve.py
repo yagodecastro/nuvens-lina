@@ -438,11 +438,14 @@ def _carregar_uma() -> float | None:
     if not _M.ligado:
         return None
     mudou = False
+    desenho_na_placa.dar_vez_ao_preparo()
     for nome, erro in desenho_na_placa.recolher():
         peca = _M.pecas.get(nome)
         if peca is not None and erro is not None:
             print("".join(traceback.format_exception(erro)))
             peca.motivo, peca.detalhe = "erro", f"{type(erro).__name__}: {erro}"
+            mudou = True
+        if peca is not None:
             mudou = True
     alvo = next((p for p in _M.pecas.values() if p.motivo == "carregando" and p.destino == "gn" and p.visivel
                  and not desenho_na_placa.em_preparo(p.nome) and not desenho_na_placa.preparada(p.nome, p.objeto)), None)

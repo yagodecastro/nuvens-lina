@@ -81,17 +81,24 @@ def pontos_ate(acumulado: np.ndarray, parte: float) -> int:
 def compactar(pontos: np.ndarray, minimo: np.ndarray, maximo: np.ndarray) -> np.ndarray:
     """A posição de cada ponto como inteiro de 16 bits dentro da caixa, com um quarto componente zero: o Metal não aceita
     atributo de 3 componentes de 16 bits. Devolve (n, 4) uint16."""
-    tamanho = np.maximum(np.asarray(maximo, np.float64) - np.asarray(minimo, np.float64), 1e-9)
-    unidade = np.rint((pontos.astype(np.float64) - np.asarray(minimo, np.float64)) / tamanho * MAIOR_COMPACTO)
+    minimo32 = np.asarray(minimo, np.float32)
+    escala = np.float32(MAIOR_COMPACTO) / np.maximum(np.asarray(maximo, np.float32) - minimo32, np.float32(1e-9))
+    unidade = np.subtract(pontos, minimo32, dtype=np.float32)
+    unidade *= escala
+    np.rint(unidade, out=unidade)
+    np.clip(unidade, 0, MAIOR_COMPACTO, out=unidade)
     saida = np.zeros((len(pontos), 4), np.uint16)
-    saida[:, :3] = np.clip(unidade, 0, MAIOR_COMPACTO).astype(np.uint16)
+    saida[:, :3] = unidade
     return saida
 
 
 def cor_em_bytes(srgb: np.ndarray) -> np.ndarray:
     """A cor de cada ponto (sRGB, 0 a 1, (n, 3) ou (n, 4)) como (n, 4) uint8, com alfa cheio."""
+    canais = np.clip(srgb[:, :3], 0.0, 1.0, dtype=np.float32)
+    canais *= np.float32(255)
+    np.rint(canais, out=canais)
     saida = np.full((len(srgb), 4), 255, np.uint8)
-    saida[:, :3] = np.rint(np.clip(srgb[:, :3], 0.0, 1.0) * 255).astype(np.uint8)
+    saida[:, :3] = canais
     return saida
 
 

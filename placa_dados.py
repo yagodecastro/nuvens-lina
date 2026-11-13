@@ -77,6 +77,7 @@ class Placa:
     pela_distancia: PelaDistancia
     memoria_maxima_mb: int                # a do sistema em que o Blender roda
     intervalo_da_carga_s: float
+    espera_pelo_preparo_s: float
     ponto_minimo_px: float
     ponto_maximo_px: float
     luzes_maximas: int
@@ -119,7 +120,7 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]),
         str(p["com_luz"]["descricao"]), PelaDistancia(float(d["cheia_ate_m"]), float(d["parte_minima"]), float(d["antecipacao"]),
                       int(d["pontos_por_envio"])), int(memoria.get(sistema, memoria["padrao"])),
-        float(p["intervalo_da_carga_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
+        float(p["intervalo_da_carga_s"]), float(p["espera_pelo_preparo_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
         int(p["planos_maximos"]), int(p["ubos_em_anel"]),
         LuzDePartida(_vetor(luz["direcao"], 3), _vetor(luz["cor"], 3), float(luz["forca"]), _vetor(luz["ambiente"], 3)),  # type: ignore[arg-type]
         float(p["divisor_da_luz_de_ponto"]), int(m["semente"]),
