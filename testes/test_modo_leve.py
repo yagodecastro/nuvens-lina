@@ -46,7 +46,9 @@ def test_pontos_de_longe_sao_parte_dos_de_perto_e_a_parte_cai_sem_salto() -> Non
     assert partes[0] == 1.0 and partes[-1] == 0.05
     assert all(a >= b for a, b in pairwise(partes))
     assert max(abs(a - b) for a, b in pairwise(partes)) < 0.02
-    assert campo.degrau(0.3, (0.05, 0.1, 0.2, 0.4, 0.7, 1.0)) == 0.4
+    acumulado = campo.acumulado_da_sorte(sorte)
+    assert campo.pontos_ate(acumulado, 1.0) == 200_000
+    assert campo.pontos_ate(acumulado, 0.05) == int(longe.sum())
 
 
 def test_compactar_guarda_a_caixa() -> None:

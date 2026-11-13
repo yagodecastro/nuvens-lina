@@ -64,9 +64,18 @@ def distancia_ate_a_caixa(olho: np.ndarray, cantos: np.ndarray) -> float:
     return float(np.linalg.norm(fora))
 
 
-def degrau(parte: float, degraus: tuple[float, ...]) -> float:
-    """O menor degrau que cobre a parte: a peça vai à placa por degraus, e não a cada passo do olho."""
-    return next((d for d in degraus if d >= parte), degraus[-1])
+def acumulado_da_sorte(sorte: np.ndarray) -> np.ndarray:
+    """Quantos pontos têm sorte abaixo de cada valor: o item k conta os de sorte < k. (65537,) int64."""
+    acumulado = np.zeros(MAIOR_COMPACTO + 2, np.int64)
+    acumulado[1:] = np.cumsum(np.bincount(sorte, minlength=MAIOR_COMPACTO + 1))
+    return acumulado
+
+
+def pontos_ate(acumulado: np.ndarray, parte: float) -> int:
+    """Quantos pontos aparecem com esta parte: os de sorte abaixo de parte × 65536, que são o começo dos pontos em ordem de
+    sorte."""
+    limite = int(np.ceil(min(max(parte, 0.0), 1.0) * (MAIOR_COMPACTO + 1)))
+    return int(acumulado[limite])
 
 
 def compactar(pontos: np.ndarray, minimo: np.ndarray, maximo: np.ndarray) -> np.ndarray:

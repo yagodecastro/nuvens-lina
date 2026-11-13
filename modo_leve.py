@@ -418,74 +418,67 @@ def _olhos() -> list[np.ndarray]:
     return olhos
 
 
-def _parte_pedida(peca: Peca, olhos: list[np.ndarray], da_janela: float) -> float:
-    """O degrau que a peça precisa na placa para o olho mais perto dela: a parte pela distância até a caixa dela, vezes a da
-    janela. Antes de ir à placa a caixa não é conhecida, e vale a distância até a origem da peça."""
+def _pontos_pedidos(peca: Peca, olhos: list[np.ndarray], da_janela: float) -> int:
+    """Quantos pontos a peça precisa na placa para o olho mais perto dela, adiantados: a parte que a distância até a caixa
+    dela pediria a `antecipacao` vezes essa distância, vezes a da janela."""
     pd = PLACA.pela_distancia
-    if not olhos:
-        return pd.degraus[-1]
     caixa = desenho_na_placa.caixa_carregada(peca.nome)
-    modelo = np.asarray(peca.objeto.matrix_world, np.float64)
-    if caixa is None:
-        cantos = modelo[:3, 3].reshape(1, 3)
-    else:
-        cantos = campo_de_visao.cantos_da_caixa(caixa[0], caixa[1], modelo)
-    perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos)
+    if caixa is None or not olhos:
+        return 0
+    cantos = campo_de_visao.cantos_da_caixa(caixa[0], caixa[1], np.asarray(peca.objeto.matrix_world, np.float64))
+    perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos) * pd.antecipacao
     parte = campo_de_visao.parte_pela_distancia(perto, pd.cheia_ate_m, pd.parte_minima) * min(peca.fracao, da_janela)
-    return campo_de_visao.degrau(parte, pd.degraus)
-
-
-def _a_trocar(olhos: list[np.ndarray], da_janela: float) -> tuple[Peca, float] | None:
-    """A peça na placa cujo degrau mais precisa mudar: primeiro as que pedem mais pontos do que têm (a maior falta), depois as
-    que têm `descer_degraus` degraus a mais do que pedem."""
-    degraus = PLACA.pela_distancia.degraus
-    subir: list[tuple[float, Peca, float]] = []
-    descer: list[tuple[float, Peca, float]] = []
-    for peca in _M.pecas.values():
-        if peca.destino != "placa" or not peca.visivel:
-            continue
-        tem = desenho_na_placa.parte_carregada(peca.nome)
-        if tem is None:
-            continue
-        pede = _parte_pedida(peca, olhos, da_janela)
-        if pede > tem:
-            subir.append((pede / tem, peca, pede))
-        elif degraus.index(tem) - degraus.index(pede) >= PLACA.pela_distancia.descer_degraus:
-            descer.append((tem / pede, peca, pede))
-    for lista in (subir, descer):
-        if lista:
-            _, peca, pede = max(lista, key=lambda t: t[0])
-            return peca, pede
-    return None
+    return max(desenho_na_placa.pontos_pedidos(peca.nome, parte), 1)
 
 
 def _carregar_uma() -> float | None:
-    """Envia à placa uma peça por vez: primeiro as que ainda não foram, depois a que o olho pede com outro degrau."""
+    """Um passo do envio à placa, a cada `intervalo_da_carga_s`: recolhe as peças preparadas em segundo plano, começa o preparo
+    de uma peça nova (ler a malha é o único passo pesado na linha principal, uma vez por peça) e manda um pedaço da peça que
+    mais precisa de pontos."""
     if not _M.ligado:
         return None
-    olhos, da_janela = _olhos(), desenho_na_placa.parte_da_janela()
-    alvo = next((p for p in _M.pecas.values() if p.motivo == "carregando" and p.destino == "gn" and p.visivel), None)
+    mudou = False
+    for nome, erro in desenho_na_placa.recolher():
+        peca = _M.pecas.get(nome)
+        if peca is not None and erro is not None:
+            print("".join(traceback.format_exception(erro)))
+            peca.motivo, peca.detalhe = "erro", f"{type(erro).__name__}: {erro}"
+            mudou = True
+    alvo = next((p for p in _M.pecas.values() if p.motivo == "carregando" and p.destino == "gn" and p.visivel
+                 and not desenho_na_placa.em_preparo(p.nome) and not desenho_na_placa.preparada(p.nome, p.objeto)), None)
     if alvo is not None:
-        parte = _parte_pedida(alvo, olhos, da_janela)
         try:
-            desenho_na_placa.carregar(alvo.nome, alvo.objeto, parte)
-        except desenho_na_placa.SemEspaco:
-            alvo.motivo, alvo.detalhe = "sem_espaco", ""
+            desenho_na_placa.preparar(alvo.nome, alvo.objeto)
         except Exception as erro:   # noqa: BLE001  (o erro vai para o painel e para o console; a peça fica no Geometry Nodes)
             traceback.print_exc()
             alvo.motivo, alvo.detalhe = "erro", f"{type(erro).__name__}: {erro}"
         reclassificar()
+        return PLACA.intervalo_da_carga_s
+    olhos, da_janela = _olhos(), desenho_na_placa.parte_da_janela()
+    pedidos: dict[str, int] = {}
+    faltas: list[tuple[float, Peca]] = []
+    for peca in _M.pecas.values():
+        if not peca.visivel or not desenho_na_placa.preparada(peca.nome, peca.objeto):
+            continue
+        if peca.destino != "placa" and peca.motivo != "carregando":
+            continue
+        pedido = pedidos[peca.nome] = _pontos_pedidos(peca, olhos, da_janela)
+        enviados = desenho_na_placa.pontos_enviados(peca.nome)
+        if enviados < pedido:
+            faltas.append(((pedido - enviados) / max(enviados, 1), peca))   # a que ainda não tem nada vem primeiro
+    if faltas:
+        _, peca = max(faltas, key=lambda t: t[0])
+        primeira = desenho_na_placa.pontos_enviados(peca.nome) == 0
+        try:
+            desenho_na_placa.enviar_um_pedaco(peca.nome, pedidos[peca.nome], pedidos)
+            mudou = True
+        except desenho_na_placa.SemEspaco:
+            if primeira:
+                peca.motivo, peca.detalhe = "sem_espaco", ""
+        if primeira:
+            reclassificar()
+    if mudou:
         _redesenhar()
-        return PLACA.intervalo_da_carga_s
-    troca = _a_trocar(olhos, da_janela)
-    if troca is None:
-        return PLACA.intervalo_da_carga_s
-    peca, parte = troca
-    try:
-        desenho_na_placa.carregar(peca.nome, peca.objeto, parte)
-    except desenho_na_placa.SemEspaco:
-        pass   # fica com o degrau que tem; volta a tentar quando outra peça soltar memória
-    _redesenhar()
     return PLACA.intervalo_da_carga_s
 
 
