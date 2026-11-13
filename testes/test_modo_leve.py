@@ -46,6 +46,9 @@ def test_pontos_de_longe_sao_parte_dos_de_perto_e_a_parte_cai_sem_salto() -> Non
     assert partes[0] == 1.0 and partes[-1] == 0.05
     assert all(a >= b for a, b in pairwise(partes))
     assert max(abs(a - b) for a, b in pairwise(partes)) < 0.02
+    com_perto = [campo.parte_pela_distancia(d, 15.0, 0.05, 0.5) for d in np.linspace(0, 200, 2001)]
+    assert com_perto[0] == 0.5 and com_perto[-1] == 0.05 and all(a >= b for a, b in pairwise(com_perto))
+    assert campo.parte_pela_distancia(500.0, 15.0, 0.5, 0.2) == 0.2   # a de longe não passa da de perto
     acumulado = campo.acumulado_da_sorte(sorte)
     assert campo.pontos_ate(acumulado, 1.0) == 200_000
     assert campo.pontos_ate(acumulado, 0.05) == int(longe.sum())

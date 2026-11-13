@@ -71,28 +71,15 @@ class Controle:
 
 
 @dataclass(frozen=True)
-class BotaoDosPontos:
-    """O botão que liga e desliga os Pontos na janela; desligado, a janela mostra as peças inteiras."""
-    nome: str
-    descricao: str
-    icone: str
-    partida: bool
-    rotulo_no_cabecalho: str          # com {porcentagem}, a parte em uso
-
-
-@dataclass(frozen=True)
 class ModoLeve:
     propriedade_da_cena: str          # a fração perto da vista; as outras ficam em propriedades_da_cena
     nome_do_no: str
     semente: int
-    largura_no_cabecalho: float
     pontos: Controle                  # em %
     fim_da_descricao: str             # vai no fim da descrição de cada controle
-    propriedades_da_cena: dict[str, str]   # as do foco, que o grupo "Pontos da nuvem" lê (pontos.py); o complemento não as grava
+    propriedades_da_cena: dict[str, str]   # as do foco, que a 1.13 gravava; o complemento só as apaga das cenas
     sem_limite_m: float
-    rotulo_no_cabecalho: str
     raio_da_selecao_px: int           # o quadrado lido em volta do mouse na seleção por clique do Modo leve
-    botao_dos_pontos: BotaoDosPontos
 
 
 @dataclass(frozen=True)
@@ -214,26 +201,16 @@ def _controle(t: dict) -> Controle:
     return c
 
 
-def _botao_dos_pontos(t: dict) -> BotaoDosPontos:
-    botao = BotaoDosPontos(str(t["nome"]), str(t["descricao"]), str(t["icone"]), bool(t["partida"]),
-                           str(t["rotulo_no_cabecalho"]))
-    if "{porcentagem}" not in botao.rotulo_no_cabecalho:
-        raise ValueError(f"modo_leve.botao_dos_pontos.rotulo_no_cabecalho precisa de {{porcentagem}}; veio {botao.rotulo_no_cabecalho!r}")
-    return botao
-
-
 def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     m = _tabela(arquivo)["modo_leve"]
     propriedades = {str(k): str(v) for k, v in m["propriedades_da_cena"].items()}
     faltam = {"foco", "raio_do_foco_m", "fim_da_transicao_m", "fracao_fora_do_foco"} - set(propriedades)
     if faltam:
         raise ValueError(f"modo_leve.propriedades_da_cena: faltam {sorted(faltam)}")
-    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), float(m["largura_no_cabecalho"]),
-                    _controle(m["pontos"]), str(m["fim_da_descricao"]), propriedades, float(m["sem_limite_m"]),
-                    str(m["rotulo_no_cabecalho"]),
-                    int(m["raio_da_selecao_px"]), _botao_dos_pontos(m["botao_dos_pontos"]))
+    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), _controle(m["pontos"]), str(m["fim_da_descricao"]), propriedades, float(m["sem_limite_m"]),
+                    int(m["raio_da_selecao_px"]))
     if leve.pontos.minimo < 1 or leve.pontos.maximo != 100:
-        raise ValueError("modo_leve: os Pontos na janela vão de pelo menos 1 a 100")
+        raise ValueError("modo_leve.pontos: vai de pelo menos 1 a 100")
     if leve.raio_da_selecao_px < 0:
         raise ValueError("modo_leve.raio_da_selecao_px: não pode ser negativo")
     return leve

@@ -1,8 +1,8 @@
 """Modo leve: as nuvens desenhadas direto pela placa de vídeo, só na janela.
 
 O botão *Modo leve* (cabeçalho da 3D View e aba Sala, desligado ao começar) troca o jeito de desenhar: as peças vão pela
-placa (`desenho_na_placa.py`). Os *Pontos na janela* (`leve.py`), que mudam quantos pontos a janela mostra, ficam no menu ao
-lado do botão, e o botão deles fica logo depois, no cabeçalho; os dois são independentes. O botão e os controles ficam no Window Manager, e a escolha
+placa (`desenho_na_placa.py`), e as que ficam no Geometry Nodes mostram só os *Pontos nas peças com efeito* (`leve.py`), que
+só valem com o Modo leve ligado. Desligado, a janela mostra tudo como no render. O botão e os controles ficam no Window Manager, e a escolha
 do artista vai também para o `.blend` (`opcoes.py`): ao abrir o arquivo, o Modo leve religa se estava ligado. O que o
 complemento muda nas peças não vai: é devolvido antes de salvar. O render (F12, `render.py`, Renderizar a fita) nunca muda:
 lá só vale o Geometry Nodes, com todos os efeitos.
@@ -59,7 +59,7 @@ from .opcoes import Propriedade
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
 CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
-             desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA)
+             desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO)
 
 
 @dataclass
@@ -423,16 +423,16 @@ def _olhos() -> list[np.ndarray]:
     return olhos
 
 
-def _pontos_pedidos(peca: Peca, olhos: list[np.ndarray], da_janela: float) -> int:
+def _pontos_pedidos(peca: Peca, olhos: list[np.ndarray]) -> int:
     """Quantos pontos a peça precisa na placa para o olho mais perto dela, adiantados: a parte que a distância até a caixa
-    dela pediria a `antecipacao` vezes essa distância, vezes a da janela."""
+    dela pediria a `antecipacao` vezes essa distância."""
     pd = PLACA.pela_distancia
     caixa = desenho_na_placa.caixa_carregada(peca.nome)
     if caixa is None or not olhos:
         return 0
     cantos = campo_de_visao.cantos_da_caixa(caixa[0], caixa[1], np.asarray(peca.objeto.matrix_world, np.float64))
     perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos) * pd.antecipacao
-    parte = campo_de_visao.parte_pela_distancia(perto, *desenho_na_placa.pela_distancia()) * min(peca.fracao, da_janela)
+    parte = campo_de_visao.parte_pela_distancia(perto, *desenho_na_placa.pela_distancia()) * peca.fracao
     return max(desenho_na_placa.pontos_pedidos(peca.nome, parte), 1)
 
 
@@ -441,14 +441,14 @@ def _carregar_uma() -> float | None:
     if not _M.ligado or _M.desligando:
         return None
     mudou = _passo_da_carga()
-    progresso = _medir_o_progresso(_olhos(), desenho_na_placa.parte_da_janela())
+    progresso = _medir_o_progresso(_olhos())
     if mudou or progresso != _M.progresso:
         _M.progresso = progresso
         _redesenhar()
     return PLACA.intervalo_da_carga_s
 
 
-def _medir_o_progresso(olhos: list[np.ndarray], da_janela: float) -> float:
+def _medir_o_progresso(olhos: list[np.ndarray]) -> float:
     """A parte dos pontos que a vista pede e já está na placa, na média das peças que vão a ela; a peça ainda em preparo conta
     zero. Volta a cair quando a vista se aproxima e pede mais pontos."""
     partes: list[float] = []
@@ -458,7 +458,7 @@ def _medir_o_progresso(olhos: list[np.ndarray], da_janela: float) -> float:
         if not desenho_na_placa.preparada(peca.nome, peca.objeto):
             partes.append(0.0)
             continue
-        partes.append(min(1.0, desenho_na_placa.pontos_enviados(peca.nome) / _pontos_pedidos(peca, olhos, da_janela)))
+        partes.append(min(1.0, desenho_na_placa.pontos_enviados(peca.nome) / _pontos_pedidos(peca, olhos)))
     return sum(partes) / len(partes) if partes else 1.0
 
 
@@ -485,7 +485,7 @@ def _passo_da_carga() -> bool:
             alvo.motivo, alvo.detalhe = "erro", f"{type(erro).__name__}: {erro}"
         reclassificar()
         return True
-    olhos, da_janela = _olhos(), desenho_na_placa.parte_da_janela()
+    olhos = _olhos()
     pedidos: dict[str, int] = {}
     faltas: list[tuple[float, Peca]] = []
     for peca in _M.pecas.values():
@@ -493,7 +493,7 @@ def _passo_da_carga() -> bool:
             continue
         if peca.destino != "placa" and peca.motivo != "carregando":
             continue
-        pedido = pedidos[peca.nome] = _pontos_pedidos(peca, olhos, da_janela)
+        pedido = pedidos[peca.nome] = _pontos_pedidos(peca, olhos)
         enviados = desenho_na_placa.pontos_enviados(peca.nome)
         if enviados < pedido:
             faltas.append(((pedido - enviados) / max(enviados, 1), peca))   # a que ainda não tem nada vem primeiro
@@ -708,6 +708,7 @@ def _ao_mudar_o_botao(gerenciador: bpy.types.WindowManager, _contexto: bpy.types
         _comecar()
     elif not ligado and _M.ligado and not _M.desligando:
         _comecar_a_desligar()
+    leve.aplicar()   # a redução das peças no Geometry Nodes segue o botão; ao desligar, sai antes de as peças voltarem
 
 
 def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
@@ -724,8 +725,12 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     coluna = layout.column()
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_ESCALA)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_LUZ)
-    coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_CHEIA)
-    coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA)
+    densidade = layout.column(align=True)
+    densidade.label(text=PLACA.titulo_da_densidade)
+    for nome in (desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
+                 desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA):
+        densidade.prop(gerenciador, nome)
+    leve.desenhar_controles(layout.column(), contexto)
     caixa = layout.box().column(align=True)
     for linha in (PLACA.painel.aviso_do_modo, PLACA.painel.aviso_da_luz):
         _texto_em_linhas(caixa, linha)
@@ -780,23 +785,19 @@ class SALA_PT_modo_leve(bpy.types.Panel):
 
 
 class SALA_PT_modo_leve_menu(bpy.types.Panel):
-    """O menu ao lado do botão no cabeçalho: o Modo leve e, embaixo, os Pontos na janela."""
+    """O menu ao lado do botão no cabeçalho: os controles do Modo leve, sem a lista das peças."""
     bl_label = PLACA.nome_do_botao
     bl_space_type = "VIEW_3D"
     bl_region_type = "HEADER"
 
     def draw(self, contexto: bpy.types.Context) -> None:
         _desenhar_o_painel(self.layout, contexto, com_lista=False)
-        self.layout.separator()
-        self.layout.label(text="Pontos na janela")
-        leve.desenhar_controles(self.layout, contexto)
 
 
 def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
     linha = menu.layout.row(align=True)
     linha.prop(contexto.window_manager, PROPRIEDADE_DO_BOTAO, toggle=True, text=PLACA.nome_do_botao)
     linha.popover(panel=SALA_PT_modo_leve_menu.__name__, text="")
-    leve.desenhar_no_cabecalho(menu.layout.row(align=True), contexto)
 
 
 def _desenhar_o_selo() -> None:
@@ -872,7 +873,7 @@ Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
 
 def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict[str, Propriedade]:
     """O botão e os controles do Modo leve, que o artista escolhe e o arquivo guarda, com nomes e partida do dados.json."""
-    escala, cheia, minima = PLACA.escala_do_ponto, PLACA.pela_distancia.cheia_ate_m, PLACA.pela_distancia.parte_minima
+    escala, pd = PLACA.escala_do_ponto, PLACA.pela_distancia
     return {
         PROPRIEDADE_DO_BOTAO: bpy.props.BoolProperty(name=PLACA.nome_do_botao, description=PLACA.descricao_do_botao,
                                                      default=False, update=ao_mudar_o_botao),
@@ -881,12 +882,11 @@ def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict
             update=ao_mudar_um_controle),
         desenho_na_placa.PROPRIEDADE_DA_LUZ: bpy.props.BoolProperty(
             name=PLACA.nome_da_luz, description=PLACA.descricao_da_luz, default=True, update=ao_mudar_um_controle),
-        desenho_na_placa.PROPRIEDADE_DA_CHEIA: bpy.props.FloatProperty(
-            name=cheia.nome, description=cheia.descricao, default=cheia.partida, min=cheia.minimo, max=cheia.maximo,
-            unit="LENGTH", update=ao_mudar_um_controle),
-        desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA: bpy.props.FloatProperty(
-            name=minima.nome, description=minima.descricao, default=minima.partida, min=minima.minimo, max=minima.maximo,
-            update=ao_mudar_um_controle),
+        **{nome: bpy.props.FloatProperty(name=c.nome, description=c.descricao, default=c.partida, min=c.minimo, max=c.maximo,
+                                         unit=unidade, update=ao_mudar_um_controle)
+           for nome, c, unidade in ((desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, pd.parte_perto, "NONE"),
+                                    (desenho_na_placa.PROPRIEDADE_DA_CHEIA, pd.cheia_ate_m, "LENGTH"),
+                                    (desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, pd.parte_minima, "NONE"))},
     }
 
 

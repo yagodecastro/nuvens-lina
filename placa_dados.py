@@ -64,6 +64,7 @@ class LuzDePartida:
 class PelaDistancia:
     cheia_ate_m: Controle         # em metros; o valor em uso é o do painel (`desenho_na_placa.pela_distancia`)
     parte_minima: Controle        # em porcentagem
+    parte_perto: Controle         # em porcentagem
     antecipacao: float          # de 0 a 1: a peça recebe os pontos que o olho pediria a esta fração da distância
     pontos_por_envio: int
 
@@ -78,6 +79,7 @@ class Placa:
     descricao_do_botao: str
     escala_do_ponto: Controle
     nome_da_luz: str
+    titulo_da_densidade: str
     descricao_da_luz: str
     pela_distancia: PelaDistancia
     memoria_maxima_mb: int                # a do sistema em que o Blender roda
@@ -123,8 +125,8 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     d = p["pela_distancia"]
     resultado = Placa(
         str(p["nome_do_grupo"]), str(p["atributo_da_cor"]), str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
-        str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]),
-        str(p["com_luz"]["descricao"]), PelaDistancia(_controle(d["cheia_ate_m"]), _controle(d["parte_minima"]), float(d["antecipacao"]),
+        str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]), str(p["titulo_da_densidade"]),
+        str(p["com_luz"]["descricao"]), PelaDistancia(_controle(d["cheia_ate_m"]), _controle(d["parte_minima"]), _controle(d["parte_perto"]), float(d["antecipacao"]),
                       int(d["pontos_por_envio"])), int(memoria.get(sistema, memoria["padrao"])),
         float(p["intervalo_da_carga_s"]), float(p["espera_pelo_preparo_s"]), float(p["intervalo_ao_desligar_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
         int(p["planos_maximos"]), int(p["ubos_em_anel"]),
@@ -146,9 +148,9 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         raise ValueError("modo_leve.placa.contorno: raio_px e vao_px precisam ser pelo menos 1")
     pd = resultado.pela_distancia
     if not 0 < pd.antecipacao <= 1 or pd.pontos_por_envio < 1 or pd.cheia_ate_m.minimo <= 0 \
-            or not 0 < pd.parte_minima.minimo <= pd.parte_minima.maximo <= 100:
+            or not all(0 < c.minimo <= c.maximo <= 100 for c in (pd.parte_minima, pd.parte_perto)):
         raise ValueError("modo_leve.placa.pela_distancia: antecipação entre 0 e 1, pelo menos um ponto por envio, distância positiva "
-                         "e parte mínima entre 0 e 100%")
+                         "e partes de longe e de perto entre 0 e 100%")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
         raise ValueError("modo_leve.placa: o ponto mínimo na tela precisa ser positivo e não passar do máximo")
     return resultado
