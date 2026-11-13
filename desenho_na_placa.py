@@ -182,7 +182,9 @@ void main()
   float escala_px = parametros.projecao[1][1] * parametros.tamanho.w;
   float diametro = clamp(parametros.minimo.w * escala_px / w, parametros.geral.z, parametros.geral.w);
   if (parametros.extra.z > 0.5) {{
-    diametro = min(diametro * parametros.extra.w, parametros.geral.w);
+    // A peça selecionada pode estar inteira no Geometry Nodes, e a silhueta só com a parte que a distância pede: numa
+    // superfície, o vão entre os pontos cresce com 1 / raiz(parte), e o ponto da silhueta cresce o mesmo para fechá-lo.
+    diametro = min(diametro * parametros.extra.w / sqrt(max(pela_distancia, 1e-4)), parametros.geral.w);
   }}
   centro_v = v.xyz;
   raio_v = diametro * w / escala_px;
