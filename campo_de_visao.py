@@ -1,5 +1,5 @@
-"""Contas do desenho pela placa que não precisam do Blender: o campo de visão, o sorteio dos pontos de uma peça, a posição
-compacta em 16 bits e a divisão do teto de pontos entre as peças. Sem bpy, para os testes rodarem fora do Blender."""
+"""Contas do desenho pela placa que não precisam do Blender: o campo de visão, a sorte de cada ponto, a parte dos pontos que
+a distância pede e a posição compacta em 16 bits. Sem bpy, para os testes rodarem fora do Blender."""
 import numpy as np
 
 MAIOR_COMPACTO = 65535
@@ -36,40 +36,70 @@ def escala_da_matriz(modelo: np.ndarray) -> float:
     return float(abs(np.linalg.det(np.asarray(modelo, np.float64)[:3, :3])) ** (1 / 3))
 
 
-def sorteio(total: int, maximo: int, semente: int) -> np.ndarray:
-    """A ordem em que os pontos de uma peça entram na placa: os índices embaralhados, só os `maximo` primeiros quando a peça
-    tem mais. Os primeiros N são uma amostra espalhada da peça, e a ordem é sempre a mesma para o mesmo total e semente."""
-    gerador = np.random.default_rng(semente)
-    ordem = gerador.permutation(total)
-    return ordem[:maximo] if total > maximo else ordem
+def sorte_de_cada_ponto(total: int, semente: int) -> np.ndarray:
+    """Um número de 0 a 65535 por ponto, espalhado ao acaso e sempre o mesmo para o mesmo índice e semente. O ponto aparece
+    quando a sorte dele fica abaixo da parte que a distância pede: os que aparecem longe são parte dos que aparecem perto, e a
+    densidade cai sem salto. Devolve (total,) uint16."""
+    x = np.arange(total, dtype=np.uint32) ^ np.uint32(semente & 0xFFFFFFFF)
+    x ^= x >> np.uint32(16)
+    x *= np.uint32(0x7FEB352D)
+    x ^= x >> np.uint32(15)
+    x *= np.uint32(0x846CA68B)
+    x ^= x >> np.uint32(16)
+    return (x >> np.uint32(16)).astype(np.uint16)
+
+
+def parte_pela_distancia(distancia_m: float, cheia_ate_m: float, parte_minima: float) -> float:
+    """A parte dos pontos que aparece a esta distância do olho: todos até `cheia_ate_m`, depois caindo com o quadrado da
+    distância (a mesma quantidade de pontos por pixel), até `parte_minima`. A mesma conta do shader."""
+    if distancia_m <= cheia_ate_m:
+        return 1.0
+    return max(parte_minima, (cheia_ate_m / distancia_m) ** 2)
+
+
+def distancia_ate_a_caixa(olho: np.ndarray, cantos: np.ndarray) -> float:
+    """A distância do olho até a caixa alinhada aos eixos que contém os cantos (no mundo); zero com o olho dentro."""
+    lo, hi = cantos.min(0), cantos.max(0)
+    fora = np.maximum(np.maximum(lo - olho, olho - hi), 0.0)
+    return float(np.linalg.norm(fora))
+
+
+def acumulado_da_sorte(sorte: np.ndarray) -> np.ndarray:
+    """Quantos pontos têm sorte abaixo de cada valor: o item k conta os de sorte < k. (65537,) int64."""
+    acumulado = np.zeros(MAIOR_COMPACTO + 2, np.int64)
+    acumulado[1:] = np.cumsum(np.bincount(sorte, minlength=MAIOR_COMPACTO + 1))
+    return acumulado
+
+
+def pontos_ate(acumulado: np.ndarray, parte: float) -> int:
+    """Quantos pontos aparecem com esta parte: os de sorte abaixo de parte × 65536, que são o começo dos pontos em ordem de
+    sorte."""
+    limite = int(np.ceil(min(max(parte, 0.0), 1.0) * (MAIOR_COMPACTO + 1)))
+    return int(acumulado[limite])
 
 
 def compactar(pontos: np.ndarray, minimo: np.ndarray, maximo: np.ndarray) -> np.ndarray:
     """A posição de cada ponto como inteiro de 16 bits dentro da caixa, com um quarto componente zero: o Metal não aceita
     atributo de 3 componentes de 16 bits. Devolve (n, 4) uint16."""
-    tamanho = np.maximum(np.asarray(maximo, np.float64) - np.asarray(minimo, np.float64), 1e-9)
-    unidade = np.rint((pontos.astype(np.float64) - np.asarray(minimo, np.float64)) / tamanho * MAIOR_COMPACTO)
+    minimo32 = np.asarray(minimo, np.float32)
+    escala = np.float32(MAIOR_COMPACTO) / np.maximum(np.asarray(maximo, np.float32) - minimo32, np.float32(1e-9))
+    unidade = np.subtract(pontos, minimo32, dtype=np.float32)
+    unidade *= escala
+    np.rint(unidade, out=unidade)
+    np.clip(unidade, 0, MAIOR_COMPACTO, out=unidade)
     saida = np.zeros((len(pontos), 4), np.uint16)
-    saida[:, :3] = np.clip(unidade, 0, MAIOR_COMPACTO).astype(np.uint16)
+    saida[:, :3] = unidade
     return saida
 
 
 def cor_em_bytes(srgb: np.ndarray) -> np.ndarray:
     """A cor de cada ponto (sRGB, 0 a 1, (n, 3) ou (n, 4)) como (n, 4) uint8, com alfa cheio."""
+    canais = np.clip(srgb[:, :3], 0.0, 1.0, dtype=np.float32)
+    canais *= np.float32(255)
+    np.rint(canais, out=canais)
     saida = np.full((len(srgb), 4), 255, np.uint8)
-    saida[:, :3] = np.rint(np.clip(srgb[:, :3], 0.0, 1.0) * 255).astype(np.uint8)
+    saida[:, :3] = canais
     return saida
-
-
-def quantos_desenhar(totais: list[int], fracoes: list[float], teto: int) -> list[int]:
-    """Quantos pontos desenhar de cada peça: o total dela vezes a fração dela, e todas as peças reduzidas na mesma proporção
-    quando a soma passa do teto. Cada peça com pontos desenha pelo menos um."""
-    pedidos = [max(1, int(total * fracao)) if total > 0 and fracao > 0 else 0 for total, fracao in zip(totais, fracoes, strict=True)]
-    soma = sum(pedidos)
-    if soma <= teto or soma == 0:
-        return pedidos
-    escala = teto / soma
-    return [max(1, int(p * escala)) if p else 0 for p in pedidos]
 
 
 def numero_em_cor(numero: int) -> tuple[float, float, float, float]:

@@ -20,6 +20,10 @@ class Controle:
 @dataclass(frozen=True)
 class Selo:
     texto: str
+    texto_carregando: str       # com {porcentagem}
+    texto_desligando: str       # com {feitas} e {total}
+    altura_da_barra_px: int
+    cor_da_barra: tuple[float, float, float, float]
     tamanho_px: int
     margem_px: int
     preenchimento_px: int
@@ -34,6 +38,7 @@ class Painel:
     linhas_maximas: int
     largura_do_texto: int       # em caracteres, para quebrar os avisos
     carregando: str
+    desligando: str             # com {feitas} e {total}
     contagem_placa: str         # uma linha por estado, com {quantas}: quantas peças estão nele
     contagem_gn: str
     contagem_ocultas: str
@@ -56,6 +61,14 @@ class LuzDePartida:
 
 
 @dataclass(frozen=True)
+class PelaDistancia:
+    cheia_ate_m: Controle         # em metros; o valor em uso é o do painel (`desenho_na_placa.pela_distancia`)
+    parte_minima: Controle        # em porcentagem
+    antecipacao: float          # de 0 a 1: a peça recebe os pontos que o olho pediria a esta fração da distância
+    pontos_por_envio: int
+
+
+@dataclass(frozen=True)
 class Placa:
     nome_do_grupo: str
     atributo_da_cor: str
@@ -63,13 +76,14 @@ class Placa:
     entrada_dos_pontos: str
     nome_do_botao: str
     descricao_do_botao: str
-    teto_de_pontos: Controle              # em milhões
     escala_do_ponto: Controle
     nome_da_luz: str
     descricao_da_luz: str
-    pontos_maximos_por_peca: int
+    pela_distancia: PelaDistancia
     memoria_maxima_mb: int                # a do sistema em que o Blender roda
     intervalo_da_carga_s: float
+    espera_pelo_preparo_s: float
+    intervalo_ao_desligar_s: float
     ponto_minimo_px: float
     ponto_maximo_px: float
     luzes_maximas: int
@@ -106,20 +120,23 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     memoria = p["memoria_maxima_mb"]
     s, e = p["selo"], p["painel"]
     luz = p["luz_de_partida"]
+    d = p["pela_distancia"]
     resultado = Placa(
         str(p["nome_do_grupo"]), str(p["atributo_da_cor"]), str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
-        str(p["botao"]["descricao"]), _controle(p["teto_de_pontos"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]),
-        str(p["com_luz"]["descricao"]), int(p["pontos_maximos_por_peca"]), int(memoria.get(sistema, memoria["padrao"])),
-        float(p["intervalo_da_carga_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
+        str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]),
+        str(p["com_luz"]["descricao"]), PelaDistancia(_controle(d["cheia_ate_m"]), _controle(d["parte_minima"]), float(d["antecipacao"]),
+                      int(d["pontos_por_envio"])), int(memoria.get(sistema, memoria["padrao"])),
+        float(p["intervalo_da_carga_s"]), float(p["espera_pelo_preparo_s"]), float(p["intervalo_ao_desligar_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
         int(p["planos_maximos"]), int(p["ubos_em_anel"]),
         LuzDePartida(_vetor(luz["direcao"], 3), _vetor(luz["cor"], 3), float(luz["forca"]), _vetor(luz["ambiente"], 3)),  # type: ignore[arg-type]
         float(p["divisor_da_luz_de_ponto"]), int(m["semente"]),
         Contorno(_vetor(p["contorno"]["cor"], 4), float(p["contorno"]["escala_do_ponto"]),
                  int(p["contorno"]["raio_px"]), int(p["contorno"]["vao_px"])),  # type: ignore[arg-type]
-        Selo(str(s["texto"]), int(s["tamanho_px"]), int(s["margem_px"]), int(s["preenchimento_px"]),
+        Selo(str(s["texto"]), str(s["texto_carregando"]), str(s["texto_desligando"]), int(s["altura_da_barra_px"]),
+             _vetor(s["cor_da_barra"], 4), int(s["tamanho_px"]), int(s["margem_px"]), int(s["preenchimento_px"]),
              _vetor(s["cor_do_texto"], 4), _vetor(s["cor_do_fundo"], 4)),  # type: ignore[arg-type]
         Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"]),
-               str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_ocultas"])),
+               str(e["desligando"]), str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_ocultas"])),
         {str(k): str(v) for k, v in p["motivos"].items()})
     if resultado.luzes_maximas < 1 or resultado.planos_maximos < 1 or resultado.ubos_em_anel < 1:
         raise ValueError("modo_leve.placa: luzes_maximas, planos_maximos e ubos_em_anel precisam ser pelo menos 1")
@@ -127,6 +144,11 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         raise ValueError("modo_leve.placa.contorno: a escala do ponto precisa passar de 1, ou o contorno não aparece")
     if resultado.contorno.raio_px < 1 or resultado.contorno.vao_px < 1:
         raise ValueError("modo_leve.placa.contorno: raio_px e vao_px precisam ser pelo menos 1")
+    pd = resultado.pela_distancia
+    if not 0 < pd.antecipacao <= 1 or pd.pontos_por_envio < 1 or pd.cheia_ate_m.minimo <= 0 \
+            or not 0 < pd.parte_minima.minimo <= pd.parte_minima.maximo <= 100:
+        raise ValueError("modo_leve.placa.pela_distancia: antecipação entre 0 e 1, pelo menos um ponto por envio, distância positiva "
+                         "e parte mínima entre 0 e 100%")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
         raise ValueError("modo_leve.placa: o ponto mínimo na tela precisa ser positivo e não passar do máximo")
     return resultado

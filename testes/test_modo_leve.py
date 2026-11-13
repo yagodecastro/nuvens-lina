@@ -1,4 +1,5 @@
 import importlib.util
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -35,17 +36,22 @@ def test_recorte_do_alt_b_tira_a_caixa_do_lado_de_fora_do_plano() -> None:
     assert not campo.caixa_fora(planos, caixa_em((3, 0, -10)))
 
 
-def test_soma_dos_pontos_respeita_o_teto_e_toda_peca_com_pontos_aparece() -> None:
-    quantos = campo.quantos_desenhar([1_000_000, 3_000_000, 10], [1.0, 1.0, 1.0], 2_000_000)
-    assert sum(quantos) <= 2_000_000 + len(quantos)
-    assert all(q >= 1 for q in quantos)
-    assert campo.quantos_desenhar([100, 100], [0.5, 1.0], 1_000_000) == [50, 100]
+def test_pontos_de_longe_sao_parte_dos_de_perto_e_a_parte_cai_sem_salto() -> None:
+    sorte = campo.sorte_de_cada_ponto(200_000, 7)
+    assert (sorte == campo.sorte_de_cada_ponto(200_000, 7)).all()
+    longe, perto = sorte < 0.05 * 65536, sorte < 0.4 * 65536
+    assert (perto[longe]).all()
+    assert abs(longe.mean() - 0.05) < 0.005
+    partes = [campo.parte_pela_distancia(d, 15.0, 0.05) for d in np.linspace(0, 200, 2001)]
+    assert partes[0] == 1.0 and partes[-1] == 0.05
+    assert all(a >= b for a, b in pairwise(partes))
+    assert max(abs(a - b) for a, b in pairwise(partes)) < 0.02
+    acumulado = campo.acumulado_da_sorte(sorte)
+    assert campo.pontos_ate(acumulado, 1.0) == 200_000
+    assert campo.pontos_ate(acumulado, 0.05) == int(longe.sum())
 
 
-def test_sorteio_e_estavel_e_compactar_guarda_a_caixa() -> None:
-    ordem = campo.sorteio(1000, 300, 5)
-    assert len(ordem) == 300 and len(set(ordem.tolist())) == 300
-    assert (ordem == campo.sorteio(1000, 300, 5)).all()
+def test_compactar_guarda_a_caixa() -> None:
     pontos = np.random.default_rng(1).random((500, 3)).astype(np.float32) * 10 - 5
     minimo, maximo = pontos.min(0), pontos.max(0)
     unidade = campo.compactar(pontos, minimo, maximo)

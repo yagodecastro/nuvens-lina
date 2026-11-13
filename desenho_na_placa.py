@@ -4,18 +4,24 @@ Contrato entre as frentes do Modo leve: as assinaturas de `Vista`, `pecas_na_pla
 fixas. Quem desenha numa textura fora da tela (o visor, `ao_vivo.py`, e a seleção, `selecao_na_placa.py`) liga a textura e
 chama estas funções com as matrizes da câmera dela; nenhuma delas liga ou desliga textura por conta própria.
 
-Cada peça vai à placa uma vez (`carregar`): os pontos sorteados (até `pontos_maximos_por_peca`), a posição em 16 bits dentro da
-caixa da peça e a cor em 8 bits, 12 bytes por ponto, como mostraram os riscos no Metal (posição de 3 componentes de 16 bits
-quebra). A cada quadro, cada peça à vista vai num pedido de desenho só: matrizes, luzes e planos de recorte seguem num buffer
+Cada ponto tem uma sorte fixa (`campo_de_visao.sorte_de_cada_ponto`) e aparece quando ela fica abaixo da parte que a
+distância dele ao olho pede (`pela_distancia`): todos perto, cada vez menos longe, sem salto, porque os pontos de longe são parte
+dos de perto. A peça é lida da malha uma vez (`preparar`) e posta em ordem de sorte fora da linha principal do Blender; depois
+vai à placa em pedaços (`enviar_um_pedaco`), do começo dessa ordem, e o começo dela é exatamente o conjunto de pontos que uma
+parte pede. Chegar perto só acrescenta pedaços, afastar só desenha menos deles, e nada é lido nem enviado de novo; os pedaços
+de cima saem quando falta memória (`soltar_sobras`). Por ponto vão a posição em 16 bits dentro da caixa da peça, com a sorte no
+quarto componente, e a cor em 8 bits: 12 bytes, como mostraram os riscos no Metal (posição de 3 componentes de 16 bits quebra). A cada quadro, cada peça à vista vai num pedido de desenho só: matrizes, luzes e planos de recorte seguem num buffer
 uniforme (UBO) por pedido, tirado de um anel que dá a volta só depois de `ubos_em_anel` pedidos, porque reescrever um buffer
 já usado no mesmo quadro estragaria os pedidos anteriores. Cada ponto é um disco com a normal de uma esfera (`gl_PointCoord`),
 `discard` fora do círculo e profundidade da esfera em `gl_FragDepth`, iluminado por até `luzes_maximas` luzes da cena e pelo
 céu (luz difusa, sem sombra nem névoa: é uma prévia). Os efeitos entram pelo contrato de `efeitos_na_placa`.
 
-Peça fora do campo de visão não é desenhada. Os pontos desenhados de cada peça são o prefixo da ordem sorteada, na parte que a
-janela pede (`Pontos na janela`, se o botão deles está ligado, e `Pontos no render (%)`, a menor), e a soma das peças à vista respeita o teto de pontos.
+Peça fora do campo de visão não é desenhada. A parte pela distância é multiplicada pela que a janela pede (`Pontos na janela`,
+se o botão deles está ligado, e `Pontos no render (%)`, a menor).
 """
+import time
 import zlib
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 import bpy
@@ -29,9 +35,10 @@ PLACA = placa_dados.placa()
 
 # Propriedades do Window Manager que o Modo leve registra (modo_leve.py) e o desenho e a seleção leem a cada pedido.
 PROPRIEDADE_DO_BOTAO = "modo_leve"
-PROPRIEDADE_DO_TETO = "modo_leve_teto_de_pontos"
 PROPRIEDADE_DA_ESCALA = "modo_leve_escala_do_ponto"
 PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
+PROPRIEDADE_DA_CHEIA = "modo_leve_cheia_ate_m"
+PROPRIEDADE_DA_PARTE_MINIMA = "modo_leve_parte_minima"
 PROPRIEDADE_DOS_PONTOS_NA_JANELA = "pontos_na_janela"   # leve.py
 PROPRIEDADE_DO_BOTAO_DOS_PONTOS = "pontos_na_janela_ligados"   # leve.py; desligado, a placa não reduz
 
@@ -57,16 +64,40 @@ class Entrada:
     so_na_selecao: bool = False   # a peça selecionada que o Geometry Nodes desenha: sem desenho, mas com número, para o clique achá-la
 
 
+BYTES_POR_PONTO = 12
+
+
 @dataclass
-class Carregada:
-    chave: tuple[str, int]    # a malha e o número de vértices dela: outra chave pede carregar de novo
+class Pedaco:
     lote: gpu.types.GPUBatch
     vbo: gpu.types.GPUVertBuf
-    pontos: int               # os que foram à placa (a amostra)
+    pontos: int
+
+
+@dataclass
+class Carregada:
+    """Uma peça preparada: os pontos em ordem de sorte, prontos para ir à placa, e os pedaços que já foram."""
+    chave: tuple[str, int]    # a malha e o número de vértices dela: outra chave pede preparar de novo
     total: int                # os da malha
     minimo: np.ndarray        # caixa da peça inteira, coordenadas da malha
     maximo: np.ndarray
-    bytes: int
+    posicao: np.ndarray       # (total, 4) uint16, em ordem de sorte, com a sorte no quarto componente
+    cor: np.ndarray           # (total, 4) uint8, na mesma ordem
+    acumulado: np.ndarray     # campo_de_visao.acumulado_da_sorte
+    pedacos: list[Pedaco] = field(default_factory=list)
+    usada_em: float = 0.0     # a última vez que foi desenhada
+
+    @property
+    def enviados(self) -> int:
+        return sum(p.pontos for p in self.pedacos)
+
+
+@dataclass(frozen=True)
+class _Lida:
+    chave: tuple[str, int]
+    posicao: np.ndarray       # float32 (total, 3)
+    cor: np.ndarray           # float32 (total, 4), sRGB
+    semente: int
 
 
 class SemEspaco(RuntimeError):
@@ -79,6 +110,7 @@ class _Estado:
     luzes: list[bpy.types.Object] = field(default_factory=list)
     ambiente: tuple[float, float, float] | None = None
     carregadas: dict[str, Carregada] = field(default_factory=dict)
+    em_preparo: dict[str, Future] = field(default_factory=dict)
     shader: gpu.types.GPUShader | None = None
     aneis: dict[str, list[gpu.types.GPUUniformBuf]] = field(default_factory=lambda: {"parametros": [], "efeitos": []})
     proximo_do_anel: int = 0
@@ -93,8 +125,8 @@ _E = _Estado()
 
 # O layout do buffer `Parametros` (std140, em floats). A struct do GLSL tem os mesmos campos na mesma ordem.
 _VISTA, _PROJECAO, _MODELO = 0, 16, 32
-_MINIMO, _TAMANHO, _GERAL, _EXTRA, _NUMERO, _AMBIENTE, _CIMA = 48, 52, 56, 60, 64, 68, 72
-_LUZES = 76
+_MINIMO, _TAMANHO, _GERAL, _EXTRA, _NUMERO, _AMBIENTE, _CIMA, _DENSIDADE = 48, 52, 56, 60, 64, 68, 72, 76
+_LUZES = 80
 _PLANOS = _LUZES + 8 * PLACA.luzes_maximas
 _FLOATS_DOS_PARAMETROS = _PLANOS + 4 * PLACA.planos_maximos
 
@@ -110,6 +142,7 @@ struct Parametros {{
   vec4 numero;       // a cor do número da peça, na seleção; a cor do contorno, no contorno
   vec4 ambiente;     // rgb: o céu, linear
   vec4 cima;         // xyz: o zênite, nas coordenadas da vista
+  vec4 densidade;    // x: cheia até (m); y: parte mínima; z: parte da janela
   vec4 luzes[{2 * PLACA.luzes_maximas}];   // por luz: [xyz posição ou direção na vista, w 1 se é sol], [rgb cor vezes força]
   vec4 planos[{PLACA.planos_maximos}];
 }};
@@ -135,6 +168,12 @@ void main()
     }}
   }}
   vec4 v = parametros.vista * mundo;
+  float longe = max(length(v.xyz), 1e-4);
+  float pela_distancia = longe <= parametros.densidade.x ? 1.0
+      : max(parametros.densidade.y, (parametros.densidade.x / longe) * (parametros.densidade.x / longe));
+  if (pos.w >= pela_distancia * parametros.densidade.z) {{
+    recortado = true;
+  }}
   vec4 clip = parametros.projecao * v;
   float w = max(clip.w, 1e-4);
   float escala_px = parametros.projecao[1][1] * parametros.tamanho.w;
@@ -246,9 +285,27 @@ def definir_a_cena(entradas: list[Entrada], luzes: list[bpy.types.Object], ambie
     _E.ambiente = ambiente
 
 
+_PREPARO = ThreadPoolExecutor(max_workers=1, thread_name_prefix="modo_leve")
+
+
 def carregada(nome: str, objeto: bpy.types.Object) -> bool:
+    """A peça tem pelo menos um pedaço na placa, da malha que o objeto tem agora."""
+    c = _E.carregadas.get(nome)
+    return c is not None and c.chave == _chave(objeto) and bool(c.pedacos)
+
+
+def preparada(nome: str, objeto: bpy.types.Object) -> bool:
     c = _E.carregadas.get(nome)
     return c is not None and c.chave == _chave(objeto)
+
+
+def em_preparo(nome: str) -> bool:
+    return nome in _E.em_preparo
+
+
+def _na_placa(nome: str) -> bool:
+    c = _E.carregadas.get(nome)
+    return c is not None and bool(c.pedacos)
 
 
 def _chave(objeto: bpy.types.Object) -> tuple[str, int]:
@@ -259,14 +316,26 @@ def bytes_na_placa() -> int:
     return _E.bytes_na_placa
 
 
+def _soltar_pedacos(c: Carregada, ate: int) -> None:
+    """Tira os pedaços de cima até a peça ficar com no máximo `ate` pontos na placa (sempre pedaços inteiros)."""
+    while c.pedacos and c.enviados - c.pedacos[-1].pontos >= ate:
+        _E.bytes_na_placa -= c.pedacos.pop().pontos * BYTES_POR_PONTO
+
+
 def liberar(nome: str) -> None:
     c = _E.carregadas.pop(nome, None)
     if c is not None:
-        _E.bytes_na_placa -= c.bytes
+        _soltar_pedacos(c, 0)
+    futuro = _E.em_preparo.pop(nome, None)
+    if futuro is not None:
+        futuro.cancel()
 
 
 def liberar_tudo() -> None:
     """Solta as peças, o shader e os buffers: a placa volta a ser do Blender."""
+    for futuro in _E.em_preparo.values():
+        futuro.cancel()
+    _E.em_preparo.clear()
     _E.carregadas.clear()
     _E.entradas = []
     _E.luzes = []
@@ -281,40 +350,122 @@ def liberar_tudo() -> None:
     _E.quadro_do_contorno = None
 
 
-def carregar(nome: str, objeto: bpy.types.Object) -> Carregada:
-    """Envia a peça à placa. A ordem dos pontos é um sorteio fixo (a mesma sempre), e só uma amostra de
-    `pontos_maximos_por_peca` vai quando a peça é maior. Levanta SemEspaco quando passaria da memória máxima da placa."""
-    liberar(nome)
+def preparar(nome: str, objeto: bpy.types.Object) -> None:
+    """Lê a posição e a cor da malha (precisa da linha principal) e põe a peça em ordem de sorte num processo de fundo; o
+    resultado chega por `recolher`."""
     malha = objeto.data
     total = len(malha.vertices)
     if total == 0:
         raise ValueError(f"{nome}: a peça não tem pontos")
     if PLACA.atributo_da_cor not in malha.attributes:
         raise ValueError(f"{nome}: a malha não tem o atributo de cor {PLACA.atributo_da_cor!r}")
-    pontos = min(total, PLACA.pontos_maximos_por_peca)
-    tamanho_em_bytes = pontos * 12
-    if _E.bytes_na_placa + tamanho_em_bytes > PLACA.memoria_maxima_mb * 1024 * 1024:
-        raise SemEspaco(nome)
     posicao = np.empty(total * 3, np.float32)
     malha.attributes["position"].data.foreach_get("vector", posicao)
-    posicao = posicao.reshape(-1, 3)
     cor = np.empty(total * 4, np.float32)
     malha.attributes[PLACA.atributo_da_cor].data.foreach_get("color_srgb", cor)
-    cor = cor.reshape(-1, 4)
-    minimo, maximo = posicao.min(0), posicao.max(0)
-    ordem = campo_de_visao.sorteio(total, PLACA.pontos_maximos_por_peca, (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF)
+    lida = _Lida(_chave(objeto), posicao.reshape(-1, 3), cor.reshape(-1, 4), (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF)
+    liberar(nome)
+    _E.em_preparo[nome] = _PREPARO.submit(_ordenar, lida)
+
+
+def _ordenar(lida: _Lida) -> Carregada:
+    """Fora da linha principal: só numpy, que solta o Python enquanto conta."""
+    total = len(lida.posicao)
+    sorte = campo_de_visao.sorte_de_cada_ponto(total, lida.semente)
+    ordem = np.argsort(sorte, kind="stable")
+    minimo, maximo = lida.posicao.min(0), lida.posicao.max(0)
+    compacta = campo_de_visao.compactar(lida.posicao, minimo, maximo)
+    compacta[:, 3] = sorte
+    # Reordenar os dados já compactados, um inteiro de 8 ou 4 bytes por ponto, é bem mais rápido que reordenar os floats.
+    posicao = compacta.view(np.uint64).ravel()[ordem].view(np.uint16).reshape(-1, 4)
+    cor = campo_de_visao.cor_em_bytes(lida.cor).view(np.uint32).ravel()[ordem].view(np.uint8).reshape(-1, 4)
+    return Carregada(lida.chave, total, minimo, maximo, posicao, cor, campo_de_visao.acumulado_da_sorte(sorte))
+
+
+def dar_vez_ao_preparo() -> None:
+    """Espera um pouco pelo preparo em segundo plano. A linha principal do Blender segura o Python enquanto não espera nada,
+    e a linha de fundo só anda nessas esperas."""
+    if _E.em_preparo:
+        wait(list(_E.em_preparo.values()), timeout=PLACA.espera_pelo_preparo_s)
+
+
+def recolher() -> list[tuple[str, Exception | None]]:
+    """As peças cujo preparo terminou, com o erro de cada uma (None quando deu certo)."""
+    prontas: list[tuple[str, Exception | None]] = []
+    for nome, futuro in list(_E.em_preparo.items()):
+        if not futuro.done():
+            continue
+        del _E.em_preparo[nome]
+        erro = futuro.exception()
+        if erro is None:
+            _E.carregadas[nome] = futuro.result()
+        prontas.append((nome, erro))   # type: ignore[arg-type]
+    return prontas
+
+
+def pontos_pedidos(nome: str, parte: float) -> int:
+    return campo_de_visao.pontos_ate(_E.carregadas[nome].acumulado, parte)
+
+
+def pontos_enviados(nome: str) -> int:
+    c = _E.carregadas.get(nome)
+    return 0 if c is None else c.enviados
+
+
+def soltar_sobras(pedidos: dict[str, int], precisa_bytes: int) -> None:
+    """Abre espaço na placa tirando, das peças que têm mais pontos do que pedem agora, os pedaços de cima, a peça usada há
+    mais tempo primeiro, até caberem `precisa_bytes` a mais."""
+    limite = PLACA.memoria_maxima_mb * 1024 * 1024
+    com_sobra = sorted((c.usada_em, nome) for nome, c in _E.carregadas.items() if c.enviados > pedidos.get(nome, 0))
+    for _, nome in com_sobra:
+        if _E.bytes_na_placa + precisa_bytes <= limite:
+            return
+        _soltar_pedacos(_E.carregadas[nome], pedidos.get(nome, 0))
+
+
+def enviar_um_pedaco(nome: str, ate: int, pedidos: dict[str, int]) -> int:
+    """Manda à placa o pedaço seguinte da peça, de até `pontos_por_envio` pontos, sem passar de `ate`. Levanta SemEspaco
+    quando nem soltando as sobras das outras peças ele cabe. Devolve quantos pontos foram."""
+    c = _E.carregadas[nome]
+    inicio = c.enviados
+    fim = min(ate, c.total, inicio + PLACA.pela_distancia.pontos_por_envio)
+    if fim <= inicio:
+        return 0
+    precisa = (fim - inicio) * BYTES_POR_PONTO
+    if _E.bytes_na_placa + precisa > PLACA.memoria_maxima_mb * 1024 * 1024:
+        soltar_sobras(pedidos, precisa)
+        if _E.bytes_na_placa + precisa > PLACA.memoria_maxima_mb * 1024 * 1024:
+            raise SemEspaco(nome)
     formato = gpu.types.GPUVertFormat()
     formato.attr_add(id="pos", comp_type="U16", len=4, fetch_mode="INT_TO_FLOAT_UNIT")
     formato.attr_add(id="cor", comp_type="U8", len=4, fetch_mode="INT_TO_FLOAT_UNIT")
-    vbo = gpu.types.GPUVertBuf(formato, pontos)
-    vbo.attr_fill("pos", campo_de_visao.compactar(posicao[ordem], minimo, maximo))
-    vbo.attr_fill("cor", campo_de_visao.cor_em_bytes(cor[ordem]))
-    c = Carregada(_chave(objeto), gpu.types.GPUBatch(type="POINTS", buf=vbo), vbo, pontos, total, minimo, maximo, tamanho_em_bytes)
-    _E.carregadas[nome] = c
-    _E.bytes_na_placa += tamanho_em_bytes
+    vbo = gpu.types.GPUVertBuf(formato, fim - inicio)
+    vbo.attr_fill("pos", c.posicao[inicio:fim])
+    vbo.attr_fill("cor", c.cor[inicio:fim])
+    c.pedacos.append(Pedaco(gpu.types.GPUBatch(type="POINTS", buf=vbo), vbo, fim - inicio))
+    _E.bytes_na_placa += precisa
     if _E.shader is None:
         _E.shader = _criar_o_shader()
-    return c
+    return fim - inicio
+
+
+def caixa_carregada(nome: str) -> tuple[np.ndarray, np.ndarray] | None:
+    c = _E.carregadas.get(nome)
+    return None if c is None else (c.minimo, c.maximo)
+
+
+def pela_distancia() -> tuple[float, float]:
+    """Os controles do painel: até quantos metros do olho aparecem todos os pontos e a parte mínima de longe, de 0 a 1."""
+    gerenciador = bpy.context.window_manager
+    return float(getattr(gerenciador, PROPRIEDADE_DA_CHEIA)), float(getattr(gerenciador, PROPRIEDADE_DA_PARTE_MINIMA)) / 100
+
+
+def parte_da_janela() -> float:
+    """A parte que os Pontos na janela pedem (1 com o botão deles desligado)."""
+    gerenciador = bpy.context.window_manager
+    if not getattr(gerenciador, PROPRIEDADE_DO_BOTAO_DOS_PONTOS):
+        return 1.0
+    return getattr(gerenciador, PROPRIEDADE_DOS_PONTOS_NA_JANELA) / 100
 
 
 def ambiente_da_cena(cena: bpy.types.Scene) -> tuple[float, float, float] | None:
@@ -375,7 +526,7 @@ def _luz_e_ceu(matriz_da_vista: Matrix) -> tuple[list[Luz], np.ndarray]:
 
 
 def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: float, selecao: bool, numero: int,
-                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool, contorno: bool = False) -> np.ndarray:
+                luzes: list[Luz], ambiente: np.ndarray, com_luz: bool, parte_da_janela: float, contorno: bool = False) -> np.ndarray:
     v = np.zeros(_FLOATS_DOS_PARAMETROS, np.float32)
     v[_VISTA:_VISTA + 16] = np.asarray(vista.matriz_da_vista, np.float32).T.ravel()
     v[_PROJECAO:_PROJECAO + 16] = np.asarray(vista.matriz_de_projecao, np.float32).T.ravel()
@@ -388,6 +539,7 @@ def _parametros(vista: Vista, modelo: Matrix, caixa: Carregada, raio_do_ponto: f
     v[_NUMERO:_NUMERO + 4] = PLACA.contorno.cor if contorno else campo_de_visao.numero_em_cor(numero) if selecao else (0.0, 0.0, 0.0, 0.0)
     v[_AMBIENTE:_AMBIENTE + 4] = (*ambiente, 0.0)
     v[_CIMA:_CIMA + 4] = (*(vista.matriz_da_vista.to_3x3() @ ZENITE), 0.0)
+    v[_DENSIDADE:_DENSIDADE + 4] = (*pela_distancia(), parte_da_janela, 0.0)
     for i, (onde, cor) in enumerate(luzes):
         v[_LUZES + 8 * i:_LUZES + 8 * i + 4] = onde
         v[_LUZES + 8 * i + 4:_LUZES + 8 * i + 8] = cor
@@ -406,25 +558,26 @@ def pecas_na_placa() -> list[str]:
     """Os nomes completos (`name_full`) das peças numeradas por `desenhar_para_selecao`, na ordem dos números. Inclui as
     entregues só para a seleção (`so_na_selecao`): o Geometry Nodes as desenha, mas o clique precisa achá-las, senão a peça
     que está atrás delas seria a escolhida."""
-    return [e.nome for e in _E.entradas if e.visivel and e.nome in _E.carregadas]
+    return [e.nome for e in _E.entradas if e.visivel and _na_placa(e.nome)]
 
 
 def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
-    pecas = [(e, _E.carregadas[e.nome]) for e in _E.entradas if e.visivel and e.nome in _E.carregadas]
+    pecas = [(e, _E.carregadas[e.nome]) for e in _E.entradas if e.visivel and _na_placa(e.nome)]
     if not pecas or _E.shader is None:
         return
     gerenciador = bpy.context.window_manager
     escala_do_ponto = getattr(gerenciador, PROPRIEDADE_DA_ESCALA)
-    teto = int(getattr(gerenciador, PROPRIEDADE_DO_TETO) * 1_000_000)
     com_luz = bool(getattr(gerenciador, PROPRIEDADE_DA_LUZ)) and not selecao
-    da_janela = getattr(gerenciador, PROPRIEDADE_DOS_PONTOS_NA_JANELA) / 100 \
-        if getattr(gerenciador, PROPRIEDADE_DO_BOTAO_DOS_PONTOS) else 1.0
+    da_janela = parte_da_janela()
 
     campo = campo_de_visao.planos_do_campo(np.asarray(vista.matriz_de_projecao @ vista.matriz_da_vista, np.float64))
     recortes = np.array(vista.planos_de_recorte, np.float64).reshape(-1, 4)
     planos = np.vstack([campo, recortes]) if len(recortes) else campo
 
-    a_desenhar: list[tuple[int, Entrada, Carregada, Matrix]] = []
+    olho = np.asarray(vista.matriz_da_vista.inverted().translation, np.float64)
+    cheia, minima = pela_distancia()
+    agora = time.monotonic()
+    a_desenhar: list[tuple[int, Entrada, Carregada, Matrix, int]] = []
     for numero, (entrada, c) in enumerate(pecas, start=1):
         if entrada.so_na_selecao and not selecao and not silhueta:
             continue
@@ -434,11 +587,13 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         cantos = campo_de_visao.cantos_da_caixa(c.minimo, c.maximo, np.asarray(modelo))
         if campo_de_visao.caixa_fora(planos, cantos):
             continue
-        a_desenhar.append((numero, entrada, c, modelo))
+        parte = campo_de_visao.parte_pela_distancia(campo_de_visao.distancia_ate_a_caixa(olho, cantos), cheia,
+                                                    minima) * min(entrada.fracao, da_janela)
+        quantos = min(campo_de_visao.pontos_ate(c.acumulado, parte), c.enviados)
+        c.usada_em = agora
+        a_desenhar.append((numero, entrada, c, modelo, max(quantos, 1)))
     if not a_desenhar:
         return
-    quantos = campo_de_visao.quantos_desenhar([c.pontos for _, _, c, _ in a_desenhar],
-                                              [min(e.fracao, da_janela) for _, e, _, _ in a_desenhar], teto)
     luzes, ambiente = _luz_e_ceu(vista.matriz_da_vista) if com_luz else ([], np.zeros(3))
 
     estado = (gpu.state.depth_test_get(), gpu.state.depth_mask_get(), gpu.state.blend_get())
@@ -448,14 +603,22 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     gpu.state.program_point_size_set(True)
     try:
         _E.shader.bind()
-        passadas = [(item, n, silhueta) for item, n in zip(a_desenhar, quantos, strict=True)]
-        for (numero, entrada, c, modelo), n, contorno in passadas:
+        for numero, entrada, c, modelo, quantos in a_desenhar:
             raio = entrada.tamanho_cm / 200 * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
-            parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz, contorno)
+            parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz,
+                                     min(entrada.fracao, da_janela), silhueta)
             _E.shader.uniform_block("parametros", _ubo_do_anel("parametros", parametros))
             _E.shader.uniform_block("efeitos", _ubo_do_anel("efeitos", _valores_dos_efeitos(entrada.objeto)))
             _E.proximo_do_anel += 1
-            c.lote.draw_range(_E.shader, elem_start=0, elem_count=n)
+            falta = quantos
+            for pedaco in c.pedacos:
+                if falta <= 0:
+                    break
+                if falta >= pedaco.pontos:
+                    pedaco.lote.draw(_E.shader)
+                else:
+                    pedaco.lote.draw_range(_E.shader, elem_start=0, elem_count=falta)
+                falta -= pedaco.pontos
     finally:
         gpu.state.program_point_size_set(False)
         gpu.state.depth_test_set(estado[0])
@@ -469,7 +632,7 @@ def desenhar(vista: Vista) -> None:
 
 
 def tem_selecionada() -> bool:
-    return any(e.visivel and e.nome in _E.carregadas and e.objeto.select_get() for e in _E.entradas)
+    return any(e.visivel and _na_placa(e.nome) and e.objeto.select_get() for e in _E.entradas)
 
 
 # O contorno: as peças selecionadas, com o ponto maior (`contorno.escala_do_ponto`, que fecha os vãos entre eles), vão numa
