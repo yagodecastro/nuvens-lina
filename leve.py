@@ -168,6 +168,10 @@ def definicoes(ao_mudar: Callable[[bpy.types.WindowManager, bpy.types.Context], 
                for nome, c in CONTROLES.items()}}
 
 
+def _aplicar_ao_ligar() -> None:
+    aplicar()
+
+
 def register() -> None:
     for classe in CLASSES:
         bpy.utils.register_class(classe)
@@ -175,6 +179,9 @@ def register() -> None:
         setattr(bpy.types.WindowManager, nome, definicao)
     for lista, funcao in HANDLERS:
         lista.append(funcao)
+    # Ao ligar o complemento com um arquivo já aberto (instalar ou atualizar a extensão), nenhum load_post roda: sem isto, os
+    # Pontos na janela só voltavam à cena quando o artista mexia no controle.
+    bpy.app.timers.register(_aplicar_ao_ligar, first_interval=0.0)
 
 
 def unregister() -> None:
