@@ -6,7 +6,7 @@ chama estas funções com as matrizes da câmera dela; nenhuma delas liga ou des
 
 Cada ponto tem uma sorte fixa (`campo_de_visao.sorte_de_cada_ponto`) e aparece quando ela fica abaixo da parte que a
 distância dele ao olho pede (`pela_distancia`): todos perto, cada vez menos longe, sem salto, porque os pontos de longe são parte
-dos de perto. A peça é lida da malha uma vez (`preparar`) e posta em ordem de sorte fora da linha principal do Blender; depois
+dos de perto. A peça é lida uma vez (`preparar`), da malha ou da nuvem de pontos nativa (`pontos_da_peca`), e posta em ordem de sorte fora da linha principal do Blender; depois
 vai à placa em pedaços (`enviar_um_pedaco`), do começo dessa ordem, e o começo dela é exatamente o conjunto de pontos que uma
 parte pede. Chegar perto só acrescenta pedaços, afastar só desenha menos deles, e nada é lido nem enviado de novo; os pedaços
 de cima saem quando falta memória (`soltar_sobras`). Por ponto vão a posição em 16 bits dentro da caixa da peça, com a sorte no
@@ -16,8 +16,9 @@ já usado no mesmo quadro estragaria os pedidos anteriores. Cada ponto é um dis
 `discard` fora do círculo e profundidade da esfera em `gl_FragDepth`, iluminado por até `luzes_maximas` luzes da cena e pelo
 céu (luz difusa, sem sombra nem névoa: é uma prévia). Os efeitos entram pelo contrato de `efeitos_na_placa`.
 
-Peça fora do campo de visão não é desenhada. A parte pela distância é multiplicada pela que o `Pontos no render (%)`
-da peça pede.
+Peça fora do campo de visão não é desenhada. Na peça antiga, a parte pela distância é multiplicada pela que o `Pontos no
+render (%)` do modificador pede; a nativa não tem esse controle. O raio do ponto vem do *Tamanho do ponto (cm)* do
+modificador, na antiga, e da mediana do atributo de raio (`atributo_do_raio`), na nativa (`raio_da_peca`).
 """
 import time
 import zlib
@@ -29,7 +30,7 @@ import gpu
 import numpy as np
 from mathutils import Matrix, Vector
 
-from . import campo_de_visao, efeitos_na_placa, placa_dados
+from . import campo_de_visao, efeitos_na_placa, placa_dados, pontos_da_peca
 
 PLACA = placa_dados.placa()
 
@@ -40,7 +41,6 @@ PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
 PROPRIEDADE_DA_CHEIA = "modo_leve_cheia_ate_m"
 PROPRIEDADE_DA_PARTE_MINIMA = "modo_leve_parte_minima"
 PROPRIEDADE_DA_PARTE_PERTO = "modo_leve_parte_perto"
-PROPRIEDADE_DOS_PONTOS_NA_JANELA = "pontos_na_janela"   # leve.py
 
 
 @dataclass(frozen=True)
@@ -58,8 +58,8 @@ class Entrada:
     """Uma peça que o Modo leve entrega ao desenho. `visivel` é falso para a peça que o artista escondeu."""
     nome: str                 # name_full do objeto
     objeto: bpy.types.Object
-    tamanho_cm: float         # o Tamanho do ponto (cm) do modificador
-    fracao: float             # o Pontos no render (%) do modificador, de 0 a 1
+    raio_m: float             # o raio do ponto, nas coordenadas da peça
+    fracao: float             # o Pontos no render (%) do modificador, de 0 a 1; 1 na peça nativa
     visivel: bool = True
     so_na_selecao: bool = False   # a peça selecionada que o Geometry Nodes desenha: sem desenho, mas com número, para o clique achá-la
 
@@ -77,13 +77,14 @@ class Pedaco:
 @dataclass
 class Carregada:
     """Uma peça preparada: os pontos em ordem de sorte, prontos para ir à placa, e os pedaços que já foram."""
-    chave: tuple[str, int]    # a malha e o número de vértices dela: outra chave pede preparar de novo
-    total: int                # os da malha
+    chave: tuple[str, int]    # os dados da peça e quantos pontos eles têm: outra chave pede preparar de novo
+    total: int                # os pontos da peça
     minimo: np.ndarray        # caixa da peça inteira, coordenadas da malha
     maximo: np.ndarray
     posicao: np.ndarray       # (total, 4) uint16, em ordem de sorte, com a sorte no quarto componente
     cor: np.ndarray           # (total, 4) uint8, na mesma ordem
     acumulado: np.ndarray     # campo_de_visao.acumulado_da_sorte
+    raio_m: float | None      # a mediana do atributo de raio, na peça nativa; None na antiga
     pedacos: list[Pedaco] = field(default_factory=list)
     usada_em: float = 0.0     # a última vez que foi desenhada
 
@@ -98,6 +99,7 @@ class _Lida:
     posicao: np.ndarray       # float32 (total, 3)
     cor: np.ndarray           # float32 (total, 4), sRGB
     semente: int
+    raio: np.ndarray | None   # float32 (total,), o atributo de raio da peça nativa
 
 
 class SemEspaco(RuntimeError):
@@ -310,7 +312,7 @@ def _na_placa(nome: str) -> bool:
 
 
 def _chave(objeto: bpy.types.Object) -> tuple[str, int]:
-    return objeto.data.name_full, len(objeto.data.vertices)
+    return pontos_da_peca.chave(objeto)
 
 
 def bytes_na_placa() -> int:
@@ -352,19 +354,16 @@ def liberar_tudo() -> None:
 
 
 def preparar(nome: str, objeto: bpy.types.Object) -> None:
-    """Lê a posição e a cor da malha (precisa da linha principal) e põe a peça em ordem de sorte num processo de fundo; o
-    resultado chega por `recolher`."""
-    malha = objeto.data
-    total = len(malha.vertices)
-    if total == 0:
+    """Lê a posição e a cor da peça (e o raio, na nativa; precisa da linha principal) e a põe em ordem de sorte num processo
+    de fundo; o resultado chega por `recolher`."""
+    nuvem = objeto.data
+    if pontos_da_peca.quantos(nuvem) == 0:
         raise ValueError(f"{nome}: a peça não tem pontos")
-    if PLACA.atributo_da_cor not in malha.attributes:
-        raise ValueError(f"{nome}: a malha não tem o atributo de cor {PLACA.atributo_da_cor!r}")
-    posicao = np.empty(total * 3, np.float32)
-    malha.attributes["position"].data.foreach_get("vector", posicao)
-    cor = np.empty(total * 4, np.float32)
-    malha.attributes[PLACA.atributo_da_cor].data.foreach_get("color_srgb", cor)
-    lida = _Lida(_chave(objeto), posicao.reshape(-1, 3), cor.reshape(-1, 4), (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF)
+    posicao = pontos_da_peca.ler(nuvem, "position")
+    cor = pontos_da_peca.ler(nuvem, PLACA.atributo_da_cor, cor_em_srgb=True)
+    raio = pontos_da_peca.ler(nuvem, PLACA.atributo_do_raio).ravel() if pontos_da_peca.e_nativa(objeto) else None
+    lida = _Lida(_chave(objeto), posicao, cor, (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF,
+                 raio)
     liberar(nome)
     _E.em_preparo[nome] = _PREPARO.submit(_ordenar, lida)
 
@@ -380,7 +379,8 @@ def _ordenar(lida: _Lida) -> Carregada:
     # Reordenar os dados já compactados, um inteiro de 8 ou 4 bytes por ponto, é bem mais rápido que reordenar os floats.
     posicao = compacta.view(np.uint64).ravel()[ordem].view(np.uint16).reshape(-1, 4)
     cor = campo_de_visao.cor_em_bytes(lida.cor).view(np.uint32).ravel()[ordem].view(np.uint8).reshape(-1, 4)
-    return Carregada(lida.chave, total, minimo, maximo, posicao, cor, campo_de_visao.acumulado_da_sorte(sorte))
+    raio = None if lida.raio is None else float(np.median(lida.raio))
+    return Carregada(lida.chave, total, minimo, maximo, posicao, cor, campo_de_visao.acumulado_da_sorte(sorte), raio)
 
 
 def dar_vez_ao_preparo() -> None:
@@ -448,6 +448,12 @@ def enviar_um_pedaco(nome: str, ate: int, pedidos: dict[str, int]) -> int:
     if _E.shader is None:
         _E.shader = _criar_o_shader()
     return fim - inicio
+
+
+def raio_da_peca(nome: str) -> float | None:
+    """O raio do ponto da peça nativa preparada, a mediana do atributo de raio; None na antiga ou ainda não preparada."""
+    c = _E.carregadas.get(nome)
+    return None if c is None else c.raio_m
 
 
 def caixa_carregada(nome: str) -> tuple[np.ndarray, np.ndarray] | None:
@@ -599,7 +605,7 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     try:
         _E.shader.bind()
         for numero, entrada, c, modelo, quantos in a_desenhar:
-            raio = entrada.tamanho_cm / 200 * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
+            raio = entrada.raio_m * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
             parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz,
                                      entrada.fracao, silhueta)
             _E.shader.uniform_block("parametros", _ubo_do_anel("parametros", parametros))

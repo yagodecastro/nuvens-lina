@@ -2,6 +2,7 @@
 import json
 import sys
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 from . import dados
@@ -43,6 +44,7 @@ class Painel:
     contagem_gn: str
     contagem_copias: str
     contagem_ocultas: str
+    erro_da_carga: str          # com {erro}: o erro da carga que não é de uma peça
 
 
 @dataclass(frozen=True)
@@ -68,12 +70,15 @@ class PelaDistancia:
     parte_perto: Controle         # em porcentagem
     antecipacao: float          # de 0 a 1: a peça recebe os pontos que o olho pediria a esta fração da distância
     pontos_por_envio: int
+    degraus_da_copia: tuple[float, ...]   # as partes da cópia reduzida das peças com efeito, crescentes, a última 1
 
 
 @dataclass(frozen=True)
 class Placa:
     nome_do_grupo: str
     atributo_da_cor: str
+    tipo_da_peca_nativa: str    # o tipo do objeto da peça em nuvem de pontos nativa
+    atributo_do_raio: str       # o atributo de ponto da peça nativa com o raio do ponto, em metros
     entrada_do_tamanho: str
     entrada_dos_pontos: str
     nome_do_botao: str
@@ -125,10 +130,11 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     luz = p["luz_de_partida"]
     d = p["pela_distancia"]
     resultado = Placa(
-        str(p["nome_do_grupo"]), str(p["atributo_da_cor"]), str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
+        str(p["nome_do_grupo"]), str(p["atributo_da_cor"]), str(p["tipo_da_peca_nativa"]), str(p["atributo_do_raio"]),
+        str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
         str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]), str(p["titulo_da_densidade"]),
         str(p["com_luz"]["descricao"]), PelaDistancia(_controle(d["cheia_ate_m"]), _controle(d["parte_minima"]), _controle(d["parte_perto"]), float(d["antecipacao"]),
-                      int(d["pontos_por_envio"])), int(memoria.get(sistema, memoria["padrao"])),
+                      int(d["pontos_por_envio"]), tuple(float(x) for x in d["degraus_da_copia"])), int(memoria.get(sistema, memoria["padrao"])),
         float(p["intervalo_da_carga_s"]), float(p["espera_pelo_preparo_s"]), float(p["intervalo_ao_desligar_s"]), float(p["ponto_minimo_px"]), float(p["ponto_maximo_px"]), int(p["luzes_maximas"]),
         int(p["planos_maximos"]), int(p["ubos_em_anel"]),
         LuzDePartida(_vetor(luz["direcao"], 3), _vetor(luz["cor"], 3), float(luz["forca"]), _vetor(luz["ambiente"], 3)),  # type: ignore[arg-type]
@@ -139,7 +145,8 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
              _vetor(s["cor_da_barra"], 4), int(s["tamanho_px"]), int(s["margem_px"]), int(s["preenchimento_px"]),
              _vetor(s["cor_do_texto"], 4), _vetor(s["cor_do_fundo"], 4)),  # type: ignore[arg-type]
         Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"]),
-               str(e["desligando"]), str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_copias"]), str(e["contagem_ocultas"])),
+               str(e["desligando"]), str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_copias"]), str(e["contagem_ocultas"]),
+               str(e["erro_da_carga"])),
         {str(k): str(v) for k, v in p["motivos"].items()})
     if resultado.luzes_maximas < 1 or resultado.planos_maximos < 1 or resultado.ubos_em_anel < 1:
         raise ValueError("modo_leve.placa: luzes_maximas, planos_maximos e ubos_em_anel precisam ser pelo menos 1")
@@ -152,6 +159,9 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
             or not all(0 < c.minimo <= c.maximo <= 100 for c in (pd.parte_minima, pd.parte_perto)):
         raise ValueError("modo_leve.placa.pela_distancia: antecipação entre 0 e 1, pelo menos um ponto por envio, distância positiva "
                          "e partes de longe e de perto entre 0 e 100%")
+    degraus = pd.degraus_da_copia
+    if not degraus or degraus[-1] != 1 or degraus[0] <= 0 or any(a >= b for a, b in pairwise(degraus)):
+        raise ValueError(f"modo_leve.placa.pela_distancia.degraus_da_copia: partes crescentes, acima de 0, a última 1; veio {degraus}")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
         raise ValueError("modo_leve.placa: o ponto mínimo na tela precisa ser positivo e não passar do máximo")
     return resultado

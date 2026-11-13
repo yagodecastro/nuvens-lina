@@ -42,3 +42,11 @@ def test_marca_de_antes_da_copia_reduzida_le_sem_desligados() -> None:
     assert marca.ler(antiga) == {"capela": marca.Marca("override")}
     nova = {"hangar": marca.Marca("override", desligados=("Desfazer",))}
     assert marca.ler(marca.escrever(nova)) == nova
+
+
+def test_peca_nativa_sem_pontos_da_nuvem_conta_so_a_caixa_e_os_efeitos() -> None:
+    nativa = marca.Marca("override", modificador=None, display="TEXTURED", desligados=("Desfazer",))
+    aplicada = marca.Agora(None, "BOUNDS", False, {"Desfazer": False})
+    assert marca.parece_aplicada(nativa, aplicada)
+    assert marca.o_que_devolver(nativa, aplicada) == marca.Devolucao(display="TEXTURED", religar=("Desfazer",))
+    assert marca.ler(marca.escrever({"capela": nativa})) == {"capela": nativa}

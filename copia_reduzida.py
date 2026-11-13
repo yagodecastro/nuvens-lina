@@ -1,20 +1,20 @@
 """Cópia reduzida das peças com efeito no Modo leve (desde a 1.17.0).
 
-A peça com efeito (outro modificador além do "Pontos da nuvem" ligado na janela) fica no Geometry Nodes, que relê a nuvem
-inteira a cada quadro. Com o Modo leve ligado, `modo_leve` a troca na janela por uma cópia só da sessão, com a parte dos
-pontos dos *Pontos nas peças com efeito* (`leve.py`), e desliga na peça todos os modificadores, com a caixa no lugar
-(`display_type = 'BOUNDS'`). Esconder a peça pelo olho não basta: o Blender continua calculando os modificadores dela.
+A peça com efeito (um modificador ligado na janela além do "Pontos da nuvem", ou qualquer um na peça nativa) fica no
+Geometry Nodes, que relê a nuvem inteira a cada quadro. Com o Modo leve ligado, `modo_leve` a troca na janela por uma cópia
+só da sessão, com a parte dos pontos que a *Densidade* pede para ela (por degraus, desde a 1.18.0), e desliga na peça todos
+os modificadores, com a caixa no lugar (`display_type = 'BOUNDS'`). Esconder a peça pelo olho não basta: o Blender continua calculando os modificadores dela.
 
-A amostra é uma malha nova, com os vértices sorteados (semente `modo_leve.semente`; a parte menor é parte da maior) e
-todos os atributos de ponto da peça (posição, cor e os outros), mais o número de cada ponto na peça inteira no atributo
-`atributo_do_id`, se a peça ainda não o tem: os efeitos e o `Pontos no render (%)` que sorteiam por ponto sorteiam como
-na peça inteira. Ela é feita aos poucos, como o preparo da placa (`desenho_na_placa.preparar`): o sorteio vai num processo
-de fundo, e a leitura da malha, que só a linha principal faz, um atributo por passo (`passo`, chamado pela carga do
-`modo_leve`). Mudar o controle pede uma amostra nova; a cópia segue com a velha até a nova ficar pronta.
+A amostra é do mesmo tipo da peça (malha nova, ou nuvem de pontos nova na peça nativa), com os pontos sorteados (semente
+`modo_leve.semente`; a parte menor é parte da maior) e todos os atributos de ponto da peça (posição, cor, raio e os outros),
+mais o número de cada ponto na peça inteira no atributo `atributo_do_id`, se a peça ainda não o tem: os efeitos e o
+`Pontos no render (%)` que sorteiam por ponto sorteiam como na peça inteira. Ela é feita aos poucos, como o preparo da placa (`desenho_na_placa.preparar`): o sorteio vai num processo
+de fundo, e a leitura dos atributos, que só a linha principal faz, um atributo por passo (`passo`, chamado pela carga do
+`modo_leve`). Mudar o degrau pede uma amostra nova; a cópia segue com a velha até a nova ficar pronta.
 
 A cópia é `peca.copy()`, com os modificadores, os valores, a animação, os drivers, as restrições e o pai da peça, local
-(sem Library Override), com a malha da amostra, fora do render e da seleção, na coleção `nome_da_colecao`, ligada à cena, e
-marcada com `propriedade_da_copia` (o nome da peça). `sincronizar` deixa uma cópia por peça pedida e refaz a que ficou
+(sem Library Override), com os dados da amostra, fora do render e da seleção, na coleção `nome_da_colecao`, ligada à cena, e
+marcada com `propriedade_da_copia` (o nome da peça); os dados da amostra levam `propriedade_da_amostra`. `sincronizar` deixa uma cópia por peça pedida e refaz a que ficou
 diferente da peça (pilha de modificadores, valores, ação, pai, restrições) ou da amostra; apaga as outras, também as
 duplicadas que um desfazer deixe. A cópia e a coleção saem antes de salvar; a amostra, sem usuário, fica na memória e não
 vai para o arquivo. O que um salvamento automático gravar é apagado ao abrir (`apagar_restos`).
@@ -27,30 +27,33 @@ from dataclasses import dataclass, field
 import bpy
 import numpy as np
 
-from . import dados, placa_dados
+from . import dados, placa_dados, pontos_da_peca
 
 LEVE = dados.modo_leve()
 COPIA = LEVE.copia
 ESPERA_S = placa_dados.placa().espera_pelo_preparo_s
 
-Origem = tuple[str, int]   # a malha da peça (name_full) e quantos vértices ela tem
+Origem = tuple[str, int]   # os dados da peça (name_full) e quantos pontos eles têm
 Assinatura = tuple[object, ...]
 
-# Tipo de atributo: (campo do foreach, números por ponto, tipo no numpy).
-_TIPOS: dict[str, tuple[str, int, type]] = {
-    "FLOAT": ("value", 1, np.float32), "INT": ("value", 1, np.int32), "INT8": ("value", 1, np.int32),
-    "BOOLEAN": ("value", 1, np.bool_), "FLOAT_VECTOR": ("vector", 3, np.float32), "FLOAT2": ("vector", 2, np.float32),
-    "FLOAT_COLOR": ("color", 4, np.float32), "BYTE_COLOR": ("color_srgb", 4, np.float32),
-    "INT32_2D": ("value", 2, np.int32), "QUATERNION": ("value", 4, np.float32)}
 # Campos do modificador que não mudam o que ele faz (estado da interface, medida de tempo, o ligado na janela).
 _FORA_DA_ASSINATURA = {"rna_type", "name", "execution_time", "persistent_uid", "show_viewport", "is_active"}
+
+
+class ErroNaCopia(RuntimeError):
+    """Um erro ao criar a cópia de uma peça, com o nome dela, para o `modo_leve` pôr o erro nessa peça."""
+
+    def __init__(self, nome: str, motivo: str) -> None:
+        super().__init__(f"{nome}: {motivo}")
+        self.nome = nome
 
 
 @dataclass
 class Amostra:
     origem: Origem
     fracao: float
-    malha: str                      # nome da malha reduzida, local
+    malha: str                      # nome dos dados reduzidos, locais (malha, ou nuvem de pontos na peça nativa)
+    nativa: bool
 
 
 @dataclass
@@ -66,17 +69,22 @@ class _Preparo:
 _amostras: dict[str, Amostra] = {}    # pela peça (name_full)
 _preparos: dict[str, _Preparo] = {}
 _erros: dict[str, str] = {}
+_caixas: dict[str, tuple[Origem, np.ndarray, np.ndarray]] = {}   # pela peça: a caixa dos pontos dela, sem efeito
 _FUNDO = ThreadPoolExecutor(max_workers=1, thread_name_prefix="copia_reduzida")
 
 
 # ---- a amostra ----
 
 def origem(objeto: bpy.types.Object) -> Origem:
-    return objeto.data.name_full, len(objeto.data.vertices)
+    return pontos_da_peca.chave(objeto)
 
 
-def _malha(amostra: Amostra) -> bpy.types.Mesh | None:
-    malha = bpy.data.meshes.get(amostra.malha)
+def _dados(nativa: bool) -> bpy.types.BlendDataMeshes | bpy.types.BlendDataPointClouds:
+    return bpy.data.pointclouds if nativa else bpy.data.meshes
+
+
+def _malha(amostra: Amostra) -> pontos_da_peca.Dados | None:
+    malha = _dados(amostra.nativa).get(amostra.malha)
     return malha if malha is not None and malha.get(COPIA.propriedade_da_amostra) is not None else None
 
 
@@ -86,6 +94,20 @@ def amostra(nome: str, objeto: bpy.types.Object) -> Amostra | None:
     if a is None or a.origem != origem(objeto) or _malha(a) is None:
         return None
     return a
+
+
+def caixa(nome: str, objeto: bpy.types.Object) -> tuple[np.ndarray, np.ndarray]:
+    """A caixa dos pontos da própria peça (coordenadas dela), sem os efeitos: a distância ao olho que escolhe o degrau não
+    muda com a animação do efeito. Lida uma vez por nuvem, na linha principal."""
+    o = origem(objeto)
+    guardada = _caixas.get(nome)
+    if guardada is not None and guardada[0] == o:
+        return guardada[1], guardada[2]
+    if o[1] == 0:
+        raise ValueError(f"{nome}: a peça não tem pontos")
+    posicao = pontos_da_peca.ler(objeto.data, "position")
+    _caixas[nome] = (o, posicao.min(0), posicao.max(0))
+    return _caixas[nome][1], _caixas[nome][2]
 
 
 def erro(nome: str) -> str | None:
@@ -104,8 +126,8 @@ def pedir(nome: str, objeto: bpy.types.Object, fracao: float) -> None:
     if nome in _erros and preparo is None and pronta is None:
         return   # falhou com esta malha; o erro fica no painel até a peça mudar ou o Modo leve religar
     _cancelar(nome)
-    atributos = [(a.name, a.data_type) for a in objeto.data.attributes if a.domain == "POINT" and not a.name.startswith(".")]
-    sem_tipo = [f"{n} ({t})" for n, t in atributos if t not in _TIPOS]
+    atributos = pontos_da_peca.atributos(objeto.data)
+    sem_tipo = [f"{n} ({t})" for n, t in atributos if t not in pontos_da_peca.TIPOS]
     if sem_tipo:
         _erros[nome] = f"atributo de ponto que a cópia reduzida não sabe copiar: {', '.join(sem_tipo)}"
         return
@@ -133,7 +155,7 @@ def passo() -> bool:
         return False
     nome, preparo = next(iter(_preparos.items()))
     objeto = _objeto(preparo.objeto)
-    if objeto is None or objeto.type != "MESH" or origem(objeto) != preparo.origem:
+    if objeto is None or origem(objeto) != preparo.origem:
         _cancelar(nome)   # a peça sumiu ou trocou de malha; a classificação pede de novo
         return False
     if not preparo.escolhidos.done():
@@ -143,7 +165,7 @@ def passo() -> bool:
         escolhidos = preparo.escolhidos.result()
         if preparo.faltam:
             atributo, tipo = preparo.faltam.pop(0)
-            preparo.colunas[atributo] = (tipo, _ler(objeto.data, atributo, tipo, escolhidos))
+            preparo.colunas[atributo] = (tipo, pontos_da_peca.ler(objeto.data, atributo, escolhidos))
             return False
         _gravar(nome, objeto, preparo, escolhidos)
     except Exception as e:   # noqa: BLE001  (o erro vai para o painel e para o console; a peça fica inteira)
@@ -159,35 +181,28 @@ def _objeto(nome_completo: str) -> bpy.types.Object | None:
     return next((o for o in bpy.data.objects if o.name_full == nome_completo), None)
 
 
-def _ler(malha: bpy.types.Mesh, atributo: str, tipo: str, escolhidos: np.ndarray) -> np.ndarray:
-    campo, por_ponto, numpy = _TIPOS[tipo]
-    tudo = np.empty(len(malha.vertices) * por_ponto, numpy)
-    malha.attributes[atributo].data.foreach_get(campo, tudo)
-    return tudo.reshape(-1, por_ponto)[escolhidos].ravel()
-
-
 def _gravar(nome: str, objeto: bpy.types.Object, preparo: _Preparo, escolhidos: np.ndarray) -> None:
-    malha = bpy.data.meshes.new(COPIA.nome_da_copia.format(peca=objeto.name))
-    malha.vertices.add(len(escolhidos))
+    nativa = isinstance(objeto.data, bpy.types.PointCloud)
+    malha = pontos_da_peca.nova(nativa, COPIA.nome_da_copia.format(peca=objeto.name), len(escolhidos))
     for atributo, (tipo, valores) in preparo.colunas.items():
-        destino = malha.attributes.get(atributo) if atributo == "position" else malha.attributes.new(atributo, tipo, "POINT")
-        destino.data.foreach_set(_TIPOS[tipo][0], valores)
+        pontos_da_peca.gravar(malha, atributo, tipo, valores)
     if COPIA.atributo_do_id not in preparo.colunas:
-        malha.attributes.new(COPIA.atributo_do_id, "INT", "POINT").data.foreach_set("value", escolhidos.astype(np.int32))
+        pontos_da_peca.gravar(malha, COPIA.atributo_do_id, "INT", escolhidos.astype(np.int32))
     for material in objeto.data.materials:
         malha.materials.append(material)
     malha[COPIA.propriedade_da_amostra] = nome
-    malha.update()
+    if not nativa:
+        malha.update()
     velha = _amostras.get(nome)
-    _amostras[nome] = Amostra(preparo.origem, preparo.fracao, malha.name)
-    if velha is not None and velha.malha != malha.name:
-        _apagar_a_malha(velha.malha)
+    _amostras[nome] = Amostra(preparo.origem, preparo.fracao, malha.name, nativa)
+    if velha is not None and (velha.malha, velha.nativa) != (malha.name, nativa):
+        _apagar_a_malha(velha)
 
 
-def _apagar_a_malha(nome: str) -> None:
-    malha = bpy.data.meshes.get(nome)
-    if malha is not None and malha.get(COPIA.propriedade_da_amostra) is not None and malha.users == 0:
-        bpy.data.meshes.remove(malha)
+def _apagar_a_malha(amostra: Amostra) -> None:
+    malha = _malha(amostra)
+    if malha is not None and malha.users == 0:
+        _dados(amostra.nativa).remove(malha)
     # Com usuário (uma cópia ainda a usa), a malha sai com a cópia: `sincronizar` troca a cópia e a apaga depois.
 
 
@@ -198,16 +213,17 @@ def esquecer(nome: str) -> None:
     velha = _amostras.pop(nome, None)
     if velha is not None:
         tirar(nome)
-        _apagar_a_malha(velha.malha)
+        _apagar_a_malha(velha)
 
 
 def esquecer_tudo() -> None:
     for nome in list(_preparos):
         _cancelar(nome)
     _erros.clear()
+    _caixas.clear()
     apagar_copias()
     for velha in _amostras.values():
-        _apagar_a_malha(velha.malha)
+        _apagar_a_malha(velha)
     _amostras.clear()
 
 
@@ -239,9 +255,10 @@ def _copias() -> Iterator[bpy.types.Object]:
 
 def _apagar(copia: bpy.types.Object) -> None:
     malha = copia.data
+    nativa = isinstance(malha, bpy.types.PointCloud)
     bpy.data.objects.remove(copia)
-    if malha.users == 0 and not any(a.malha == malha.name for a in _amostras.values()):
-        bpy.data.meshes.remove(malha)   # amostra substituída por uma nova
+    if malha.users == 0 and not any((a.malha, a.nativa) == (malha.name, nativa) for a in _amostras.values()):
+        _dados(nativa).remove(malha)   # amostra substituída por uma nova
 
 
 def tirar(nome: str) -> None:
@@ -266,12 +283,14 @@ def apagar_restos() -> None:
         _cancelar(nome)
     _amostras.clear()
     _erros.clear()
+    _caixas.clear()
     for copia in [o for o in bpy.data.objects if e_copia(o)]:
         bpy.data.objects.remove(copia)
     for colecao in [c for c in bpy.data.collections if c.get(COPIA.propriedade_da_copia) is not None]:
         bpy.data.collections.remove(colecao)
-    for malha in [m for m in bpy.data.meshes if m.get(COPIA.propriedade_da_amostra) is not None and m.users == 0]:
-        bpy.data.meshes.remove(malha)
+    for colecao_de_dados in (bpy.data.meshes, bpy.data.pointclouds):
+        for malha in [m for m in colecao_de_dados if m.get(COPIA.propriedade_da_amostra) is not None and m.users == 0]:
+            colecao_de_dados.remove(malha)
 
 
 def _valor(v: object) -> object:
@@ -349,8 +368,11 @@ def sincronizar(pedidos: dict[str, Pedido]) -> None:
         a = amostra(nome, pedido.peca)
         malha = None if a is None else _malha(a)
         if malha is None:
-            raise ValueError(f"{nome}: pedida a cópia reduzida sem amostra pronta")
-        _criar(pedido.peca, malha, pedido.ligar, pedido.display)
+            raise ErroNaCopia(nome, "pedida a cópia reduzida sem amostra pronta")
+        try:
+            _criar(pedido.peca, malha, pedido.ligar, pedido.display)
+        except Exception as erro:
+            raise ErroNaCopia(nome, f"{type(erro).__name__}: {erro}") from erro
     colecao = _colecao(criar=False)
     if colecao is not None and not colecao.objects:
         bpy.data.collections.remove(colecao)

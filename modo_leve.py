@@ -1,23 +1,27 @@
 """Modo leve: as nuvens desenhadas direto pela placa de vídeo, só na janela.
 
 O botão *Modo leve* (cabeçalho da 3D View e aba Sala, desligado ao começar) troca o jeito de desenhar: as peças sem efeito
-vão pela placa (`desenho_na_placa.py`), e as com efeito, por uma cópia com só os *Pontos nas peças com efeito* (`leve.py`,
-`copia_reduzida.py`). Desligado, a janela mostra tudo como no render. O botão e os controles ficam no Window Manager, e a escolha
+vão pela placa (`desenho_na_placa.py`), e as com efeito, por uma cópia reduzida (`copia_reduzida.py`), com a parte dos pontos
+que a mesma *Densidade* pede para ela. Desligado, a janela mostra tudo como no render. O botão e os controles ficam no Window Manager, e a escolha
 do artista vai também para o `.blend` (`opcoes.py`): ao abrir o arquivo, o Modo leve religa se estava ligado. O que o
 complemento muda nas peças não vai: é devolvido antes de salvar. O render (F12, `render.py`, Renderizar a fita) nunca muda:
 lá só vale o Geometry Nodes, com todos os efeitos.
 
-Cada peça (objeto com o modificador "Pontos da nuvem") é classificada:
-- só com o "Pontos da nuvem" ligado na janela: vai para a placa, depois de enviada;
-- com outro modificador ligado na janela (efeito): liberada ou local, é desenhada por uma cópia reduzida, só da sessão
-  (`copia_reduzida.py`), com todos os modificadores desligados na janela e a caixa no lugar; enquanto a amostra é preparada,
-  selecionada (pela caixa ou pelo Outliner), só vinculada ou com os *Pontos nas peças com efeito* em 100%, fica inteira no
-  Geometry Nodes. Quando os efeitos da biblioteca chegarem à placa (`efeitos_na_placa.efeitos_da_peca`), é aqui, em
+Uma peça é uma malha com o modificador "Pontos da nuvem" (a antiga) ou uma nuvem de pontos nativa com o atributo da cor
+(`pontos_da_peca.py`, desde a 1.18.0), e é classificada:
+- sem efeito (só o "Pontos da nuvem" ligado na janela, ou a nativa sem modificador ligado): vai para a placa, depois de
+  enviada;
+- com efeito (outro modificador ligado na janela; na nativa, qualquer um): liberada ou local, é desenhada por uma cópia
+  reduzida, só da sessão (`copia_reduzida.py`), com todos os modificadores desligados na janela e a caixa no lugar. A parte
+  dos pontos da cópia é a que a *Densidade* pede para a distância do olho mais perto à caixa da peça, como na placa, subida ao
+  degrau seguinte de `degraus_da_copia` (a cópia só é refeita quando o degrau muda; a velha fica até a nova estar pronta).
+  Enquanto a amostra é preparada, selecionada (pela caixa ou pelo Outliner), só vinculada ou no último degrau (perto, com
+  *Pontos de perto* em 100%), fica inteira no Geometry Nodes. Quando os efeitos da biblioteca chegarem à placa (`efeitos_na_placa.efeitos_da_peca`), é aqui, em
   `_efeitos_ligados`, que a peça com só esses efeitos passa a ir;
 - em modo de edição, escondida pelo artista ou mexida à mão: fica no Geometry Nodes.
 
 Tirar a peça do desenho do Blender depende de ela ser editável. Liberada (Library Override) ou local: `show_viewport` do
-"Pontos da nuvem" desligado e `display_type = 'BOUNDS'`; ela continua selecionável e se move como sempre. Só vinculada: o
+"Pontos da nuvem" desligado (a nativa não o tem) e `display_type = 'BOUNDS'`; ela continua selecionável e se move como sempre. Só vinculada: o
 Blender não deixa mexer no modificador, então o olho dela fecha (`hide_set`). O complemento guarda só o que mudou. Se o
 artista mexer à mão no olho, no modificador ou no jeito de mostrar a peça, ela sai do cuidado do Modo leve até o botão ser
 desligado e ligado de novo.
@@ -36,6 +40,10 @@ abrir um arquivo (`load_post`), nesta sessão ou numa nova, as peças marcadas v
 refazer (`undo_post`, `redo_post`) as referências aos objetos morrem: os objetos são buscados de novo, e o que o desfazer
 voltou é aplicado outra vez, senão a peça sairia duas vezes; as cópias que o desfazer trouxe ou levou são acertadas por
 `copia_reduzida.sincronizar`, que deixa uma por peça.
+
+Um erro na classificação ou na carga (`reclassificar` e o timer `_carregar_uma`) vai ao console e ao painel e não para o
+timer: se é de uma peça, ela fica no Geometry Nodes com o erro como motivo até o Modo leve ser religado; senão, o painel o
+mostra numa linha própria.
 """
 import traceback
 from collections.abc import Callable
@@ -55,6 +63,7 @@ from . import (
     leve,
     marca_do_modo_leve,
     opcoes,
+    pontos_da_peca,
     selecao_na_placa,
 )
 from .desenho_na_placa import Entrada
@@ -65,6 +74,7 @@ PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
 CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
              desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO)
+RAIO_EM_M_POR_CM_DE_DIAMETRO = 1 / 200   # o Tamanho do ponto (cm) da peça antiga é o diâmetro
 
 
 @dataclass
@@ -80,8 +90,9 @@ class Peca:
     motivo: str = "carregando"      # chave de PLACA.motivos
     detalhe: str = ""               # o modificador do efeito ou o erro
     visivel: bool = True
-    tamanho_cm: float = 0.0
-    fracao: float = 1.0
+    raio_m: float = 0.0             # o raio do ponto, nas coordenadas da peça
+    fracao: float = 1.0             # o Pontos no render (%) da peça antiga; 1 na nativa
+    parte_da_copia: float = 1.0     # o degrau da cópia reduzida que a peça com efeito pediu por último
 
 
 @dataclass
@@ -94,9 +105,13 @@ class _Estado:
     progresso: float = 1.0          # a parte dos pontos que a vista pede e já está na placa (ver `_medir_o_progresso`)
     feitas: int = 0                 # ao desligar: as peças já devolvidas e o total
     total: int = 0
+    em_curso: str | None = None     # a peça que a classificação ou a carga está tratando, para o erro ir a ela
+    erros: dict[str, str] = None    # type: ignore[assignment]  # peça -> erro da classificação ou da carga
+    erro_geral: str = ""            # o último erro que não é de uma peça
+    refazer: bool = False           # um erro tirou uma peça: a próxima volta do timer classifica de novo
 
 
-_M = _Estado(pecas={})
+_M = _Estado(pecas={}, erros={})
 # O "Outline Selected" de cada 3D View, como o artista o deixou, enquanto o complemento o desliga (ver `_contorno_do_blender`).
 _contorno_guardado: dict[int, bool] = {}
 _identificadores: dict[str, dict[str, str]] = {}   # grupo de nós -> nome da entrada -> identificador no modificador
@@ -106,6 +121,9 @@ _desenhos: list[tuple[type, object]] = []
 # ---- o que é uma peça ----
 
 def _modificador_dos_pontos(objeto: bpy.types.Object) -> bpy.types.NodesModifier | None:
+    """O "Pontos da nuvem" da peça antiga; None na nativa e em qualquer objeto que não seja malha."""
+    if objeto.type != "MESH":
+        return None
     for modificador in objeto.modifiers:
         if modificador.type == "NODES" and modificador.node_group is not None \
                 and modificador.node_group.name.startswith(PLACA.nome_do_grupo):
@@ -127,8 +145,13 @@ def _entrada(modificador: bpy.types.NodesModifier, nome: str) -> float | None:
     return None if entrada is None else float(entrada.value)
 
 
-def _efeitos_ligados(objeto: bpy.types.Object, dos_pontos: bpy.types.Modifier) -> tuple[str, ...]:
-    """Os nomes dos modificadores, além do "Pontos da nuvem", ligados na janela; vazio se a peça não tem efeito. Os efeitos
+def _e_peca(objeto: bpy.types.Object) -> bool:
+    return _modificador_dos_pontos(objeto) is not None or pontos_da_peca.e_nativa(objeto)
+
+
+def _efeitos_ligados(objeto: bpy.types.Object, dos_pontos: bpy.types.Modifier | None) -> tuple[str, ...]:
+    """Os nomes dos modificadores, além do "Pontos da nuvem" (na nativa, todos), ligados na janela; vazio se a peça não tem
+    efeito. Os efeitos
     da biblioteca ainda não vão pela placa: quando forem, `efeitos_na_placa.efeitos_da_peca(objeto)` (hoje levanta
     NotImplementedError) decide aqui quais a placa faz, e só os outros contam."""
     return tuple(m.name for m in objeto.modifiers if m != dos_pontos and m.show_viewport)
@@ -233,15 +256,17 @@ def _devolver_pelas_marcas() -> None:
 
 # ---- tirar e devolver a peça ----
 
-def _aplicar(peca: Peca, modificador: bpy.types.Modifier, efeitos: tuple[str, ...] = ()) -> None:
+def _aplicar(peca: Peca, modificador: bpy.types.Modifier | None, efeitos: tuple[str, ...] = ()) -> None:
     """Tira a peça do desenho do Blender. Os `efeitos` (peça em cópia reduzida) são desligados na janela junto com o
-    "Pontos da nuvem"."""
+    "Pontos da nuvem" (a nativa não o tem: só a caixa a tira)."""
     if peca.aplicado:
         return
     objeto = peca.objeto
     if peca.modo == "override":
-        peca.marca = Marca("override", modificador=modificador.show_viewport, display=objeto.display_type, desligados=efeitos)
-        modificador.show_viewport = False
+        peca.marca = Marca("override", modificador=None if modificador is None else modificador.show_viewport,
+                           display=objeto.display_type, desligados=efeitos)
+        if modificador is not None:
+            modificador.show_viewport = False
         for nome in efeitos:
             objeto.modifiers[nome].show_viewport = False
         objeto.display_type = marca_do_modo_leve.CAIXA
@@ -302,12 +327,17 @@ def _modo_de_edicao(objeto: bpy.types.Object) -> str:
     return "override"
 
 
-def _decidir(peca: Peca, modificador: bpy.types.Modifier, escondidas: set[str]) -> None:
+def _decidir(peca: Peca, modificador: bpy.types.Modifier | None, escondidas: set[str], olhos: list[np.ndarray]) -> None:
     objeto = peca.objeto
 
     def fica_no_gn(motivo: str, detalhe: str = "") -> None:
         _devolver(peca)
         peca.destino, peca.motivo, peca.detalhe = "gn", motivo, detalhe
+
+    erro = _M.erros.get(peca.nome)
+    if erro is not None:
+        fica_no_gn("erro", erro)
+        return
 
     if peca.nome in selecao_na_placa.devolvidas_ao_geometry_nodes():
         # O olho foi aberto pela seleção, não pelo artista: o Geometry Nodes desenha a peça até ela perder a seleção.
@@ -339,18 +369,22 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier, escondidas: set[str]) 
     elif peca.aplicado and _marca_de(peca).desligados:
         efeitos = _marca_de(peca).desligados   # em cópia reduzida: os efeitos estão desligados pelo Modo leve
     if efeitos:
-        _decidir_com_efeito(peca, modificador, efeitos)
+        _decidir_com_efeito(peca, modificador, efeitos, olhos)
         return
-    if not modificador.show_viewport and not peca.aplicado:
-        fica_no_gn("modificador_desligado")
-        return
-    tamanho = _entrada(modificador, PLACA.entrada_do_tamanho)
-    if tamanho is None:
-        fica_no_gn("sem_tamanho")
-        return
-    peca.tamanho_cm = tamanho
-    fracao = _entrada(modificador, PLACA.entrada_dos_pontos)
-    peca.fracao = 1.0 if fracao is None else max(0.0, min(fracao, 100.0)) / 100
+    if modificador is None:
+        raio = desenho_na_placa.raio_da_peca(peca.nome)   # a nativa: conhecido depois de preparada
+        peca.raio_m, peca.fracao = (0.0 if raio is None else raio), 1.0
+    else:
+        if not modificador.show_viewport and not peca.aplicado:
+            fica_no_gn("modificador_desligado")
+            return
+        tamanho = _entrada(modificador, PLACA.entrada_do_tamanho)
+        if tamanho is None:
+            fica_no_gn("sem_tamanho")
+            return
+        peca.raio_m = tamanho * RAIO_EM_M_POR_CM_DE_DIAMETRO
+        fracao = _entrada(modificador, PLACA.entrada_dos_pontos)
+        peca.fracao = 1.0 if fracao is None else max(0.0, min(fracao, 100.0)) / 100
     if peca.motivo in ("erro", "sem_espaco") and not desenho_na_placa.carregada(peca.nome, objeto):
         fica_no_gn(peca.motivo, peca.detalhe)
         return
@@ -361,21 +395,35 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier, escondidas: set[str]) 
     fica_no_gn("carregando")
 
 
-def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier, efeitos: tuple[str, ...]) -> None:
-    """A peça com efeito: cópia reduzida, se ela é editável, não está selecionada e os Pontos nas peças com efeito tiram
-    algum ponto; senão, inteira no Geometry Nodes."""
+def _parte_da_copia(peca: Peca, olhos: list[np.ndarray]) -> float:
+    """O degrau da cópia reduzida da peça com efeito: a parte que a Densidade pede para o olho mais perto da caixa dos pontos
+    da peça (sem o efeito, que mudaria a caixa a cada quadro), adiantada como em `_pontos_pedidos`, subida ao degrau seguinte
+    de `degraus_da_copia`. Sem olho, a de perto."""
+    pd = PLACA.pela_distancia
+    perto = 0.0
+    if olhos:
+        minimo, maximo = copia_reduzida.caixa(peca.nome, peca.objeto)
+        cantos = campo_de_visao.cantos_da_caixa(minimo, maximo, np.asarray(peca.objeto.matrix_world, np.float64))
+        perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos) * pd.antecipacao
+    parte = campo_de_visao.parte_pela_distancia(perto, *desenho_na_placa.pela_distancia())
+    return campo_de_visao.degrau_acima(parte, pd.degraus_da_copia)
+
+
+def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier | None, efeitos: tuple[str, ...],
+                        olhos: list[np.ndarray]) -> None:
+    """A peça com efeito: cópia reduzida, se ela é editável, não está selecionada e o degrau dela tira algum ponto; senão,
+    inteira no Geometry Nodes. A amostra fica na memória no último degrau, para a peça voltar à cópia sem refazê-la."""
     objeto = peca.objeto
 
     def fica_no_gn(motivo: str, detalhe: str = efeitos[0]) -> None:
         _devolver(peca)
         peca.destino, peca.motivo, peca.detalhe = "gn", motivo, detalhe
 
-    fracao = leve.fracao_das_copias(bpy.context.window_manager)
     if peca.modo == "vinculada":
         fica_no_gn("efeito_vinculada")
         return
+    fracao = peca.parte_da_copia = _parte_da_copia(peca, olhos)
     if fracao >= 1:
-        copia_reduzida.esquecer(peca.nome)
         fica_no_gn("efeito")
         return
     if objeto.select_get():
@@ -405,6 +453,7 @@ def _passo() -> None:
     camada = bpy.context.view_layer
     selecao_na_placa.conferir_devolvidas()
     escondidas = _colecoes_escondidas(camada)
+    olhos = _olhos()
     vistos: set[str] = set()
     luzes: list[bpy.types.Object] = []
     # Lista à parte, sem as cópias: decidir uma peça pode apagar a cópia dela, que está na mesma camada de vista.
@@ -413,18 +462,18 @@ def _passo() -> None:
             if objeto.visible_get():
                 luzes.append(objeto)
             continue
-        if objeto.type != "MESH":
+        if not _e_peca(objeto):
             continue
         modificador = _modificador_dos_pontos(objeto)
-        if modificador is None:
-            continue
         nome = objeto.name_full
         vistos.add(nome)
         peca = _M.pecas.get(nome)
         if peca is None:
             peca = _M.pecas[nome] = Peca(nome, objeto, _modo_de_edicao(objeto))
         peca.objeto = objeto
-        _decidir(peca, modificador, escondidas)
+        _M.em_curso = nome
+        _decidir(peca, modificador, escondidas, olhos)
+    _M.em_curso = None
     _contorno_do_blender(any(p.motivo == "selecionada" for p in _M.pecas.values()))
     for nome in [n for n in _M.pecas if n not in vistos]:
         peca = _M.pecas[nome]
@@ -437,22 +486,42 @@ def _passo() -> None:
         peca.visivel = False   # fora da camada de vista: o que foi aplicado fica como está
     copia_reduzida.sincronizar({p.nome: _pedido_de_copia(p) for p in _M.pecas.values()
                                 if p.motivo == "copia" and p.aplicado and p.visivel})
-    entradas = [Entrada(p.nome, p.objeto, p.tamanho_cm, p.fracao, p.visivel) for p in _M.pecas.values()
+    entradas = [Entrada(p.nome, p.objeto, p.raio_m, p.fracao, p.visivel) for p in _M.pecas.values()
                 if p.destino == "placa" and p.aplicado]
-    entradas += [Entrada(p.nome, p.objeto, p.tamanho_cm, p.fracao, True, so_na_selecao=True) for p in _M.pecas.values()
+    entradas += [Entrada(p.nome, p.objeto, p.raio_m, p.fracao, True, so_na_selecao=True) for p in _M.pecas.values()
                  if p.motivo == "selecionada" and desenho_na_placa.carregada(p.nome, p.objeto)]
     desenho_na_placa.definir_a_cena(entradas, luzes, desenho_na_placa.ambiente_da_cena(bpy.context.scene))
 
 
 def reclassificar() -> None:
-    """Classifica de novo as peças e entrega ao desenho as que vão pela placa. Sem efeito com o Modo leve desligado."""
+    """Classifica de novo as peças e entrega ao desenho as que vão pela placa. Sem efeito com o Modo leve desligado. Um erro
+    vai ao console e ao painel (`_registrar_o_erro`)."""
     if not _M.ligado or _M.ocupado or _M.desligando:
         return
     _M.ocupado = True
     try:
         _passo()
+    except Exception as erro:   # noqa: BLE001  (vai ao console e ao painel; o handler e o timer seguem vivos)
+        _registrar_o_erro(erro)
     finally:
         _M.ocupado = False
+        _M.em_curso = None
+
+
+def _registrar_o_erro(erro: Exception) -> None:
+    """Imprime o erro no console e o põe no painel: na peça que estava sendo tratada, que fica no Geometry Nodes com ele até o
+    Modo leve ser religado (a próxima volta do timer a classifica de novo), ou numa linha própria, se não é de uma peça."""
+    traceback.print_exception(erro)
+    texto = f"{type(erro).__name__}: {erro}"
+    nome = erro.nome if isinstance(erro, copia_reduzida.ErroNaCopia) else _M.em_curso
+    if nome is not None and nome in _M.pecas:
+        _M.erros[nome] = texto
+        peca = _M.pecas[nome]
+        peca.destino, peca.motivo, peca.detalhe = "gn", "erro", texto
+        _M.refazer = True
+    else:
+        _M.erro_geral = texto
+    _redesenhar()
 
 
 def estado_das_pecas() -> list[tuple[str, str]]:
@@ -497,17 +566,42 @@ def _pontos_pedidos(peca: Peca, olhos: list[np.ndarray]) -> int:
 
 
 def _carregar_uma() -> float | None:
-    """Um passo do envio à placa, a cada `intervalo_da_carga_s`, e a medida do progresso, que o selo e o painel mostram."""
+    """Um passo do envio à placa, a cada `intervalo_da_carga_s`, e a medida do progresso, que o selo e o painel mostram. O
+    erro vai ao console e ao painel e não derruba o timer (o Blender tira o timer que levanta exceção)."""
     if not _M.ligado or _M.desligando:
         return None
-    if copia_reduzida.passo():
+    try:
+        _uma_volta_da_carga()
+    except Exception as erro:   # noqa: BLE001  (vai ao console e ao painel; o timer segue)
+        _registrar_o_erro(erro)
+    finally:
+        _M.em_curso = None
+    return PLACA.intervalo_da_carga_s
+
+
+def _uma_volta_da_carga() -> None:
+    olhos = _olhos()
+    if _M.refazer or copia_reduzida.passo() or _degrau_mudou(olhos):
+        _M.refazer = False
         reclassificar()
     mudou = _passo_da_carga()
-    progresso = _medir_o_progresso(_olhos())
+    progresso = _medir_o_progresso(olhos)
     if mudou or progresso != _M.progresso:
         _M.progresso = progresso
         _redesenhar()
-    return PLACA.intervalo_da_carga_s
+
+
+def _degrau_mudou(olhos: list[np.ndarray]) -> bool:
+    """Se o olho andou e alguma peça com efeito pede outro degrau da cópia reduzida. Mexer a vista não avisa o Blender, então
+    o timer confere."""
+    for peca in _M.pecas.values():
+        if peca.motivo not in ("copia", "preparando_copia", "efeito") or not peca.visivel:
+            continue
+        _M.em_curso = peca.nome
+        if _parte_da_copia(peca, olhos) != peca.parte_da_copia:
+            return True
+    _M.em_curso = None
+    return False
 
 
 def _medir_o_progresso(olhos: list[np.ndarray]) -> float:
@@ -540,11 +634,9 @@ def _passo_da_carga() -> bool:
     alvo = next((p for p in _M.pecas.values() if p.motivo == "carregando" and p.destino == "gn" and p.visivel
                  and not desenho_na_placa.em_preparo(p.nome) and not desenho_na_placa.preparada(p.nome, p.objeto)), None)
     if alvo is not None:
-        try:
-            desenho_na_placa.preparar(alvo.nome, alvo.objeto)
-        except Exception as erro:   # noqa: BLE001  (o erro vai para o painel e para o console; a peça fica no Geometry Nodes)
-            traceback.print_exc()
-            alvo.motivo, alvo.detalhe = "erro", f"{type(erro).__name__}: {erro}"
+        _M.em_curso = alvo.nome
+        desenho_na_placa.preparar(alvo.nome, alvo.objeto)
+        _M.em_curso = None
         reclassificar()
         return True
     olhos = _olhos()
@@ -561,6 +653,7 @@ def _passo_da_carga() -> bool:
             faltas.append(((pedido - enviados) / max(enviados, 1), peca))   # a que ainda não tem nada vem primeiro
     if faltas:
         _, peca = max(faltas, key=lambda t: t[0])
+        _M.em_curso = peca.nome
         primeira = desenho_na_placa.pontos_enviados(peca.nome) == 0
         try:
             desenho_na_placa.enviar_um_pedaco(peca.nome, pedidos[peca.nome], pedidos)
@@ -607,7 +700,7 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
     for nome in list(_M.pecas):
         peca = _M.pecas[nome]
         objeto = objetos.get(nome)
-        if objeto is None or _modificador_dos_pontos(objeto) is None:
+        if objeto is None or not _e_peca(objeto):
             desenho_na_placa.liberar(nome)
             del _M.pecas[nome]
             continue
@@ -701,6 +794,8 @@ def _tirar_handlers() -> None:
 def _comecar() -> None:
     """Liga o Modo leve: as peças sem efeito vão para a placa, uma por vez, e saem do desenho do Blender."""
     _M.pecas.clear()
+    _M.erros.clear()
+    _M.erro_geral, _M.refazer = "", False
     _M.ligado = True
     _por_handlers()
     if not bpy.app.timers.is_registered(_carregar_uma):
@@ -716,6 +811,8 @@ def _parar() -> None:
     copia_reduzida.esquecer_tudo()
     selecao_na_placa.devolver_todas()
     _M.pecas.clear()
+    _M.erros.clear()
+    _M.erro_geral, _M.refazer = "", False
     _M.ligado = False
     _M.desligando = False   # o `_devolver_uma` que ainda estiver registrado para sozinho
     _tirar_handlers()
@@ -793,12 +890,13 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     for nome in (desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
                  desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA):
         densidade.prop(gerenciador, nome)
-    leve.desenhar_controles(layout.column(), contexto)
     caixa = layout.box().column(align=True)
     for linha in (PLACA.painel.aviso_do_modo, PLACA.painel.aviso_da_luz):
         _texto_em_linhas(caixa, linha)
     if not _M.ligado:
         return
+    if _M.erro_geral:
+        _texto_em_linhas(layout.box().column(align=True), PLACA.painel.erro_da_carga.format(erro=_M.erro_geral))
     estados = estado_das_pecas()
     carregando = sum(1 for p in _M.pecas.values() if p.motivo == "carregando" and p.visivel)
     if _M.desligando:
@@ -965,12 +1063,10 @@ def register() -> None:
     bpy.app.handlers.load_post.append(_ao_abrir)
     bpy.types.VIEW3D_HT_header.append(_no_cabecalho)
     selecao_na_placa.ao_mudar_a_selecao = reclassificar
-    leve.ao_mudar_os_pontos = reclassificar
 
 
 def unregister() -> None:
     selecao_na_placa.ao_mudar_a_selecao = None
-    leve.ao_mudar_os_pontos = None
     _parar()
     if _ao_abrir in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_ao_abrir)

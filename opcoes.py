@@ -1,12 +1,12 @@
-"""As escolhas do artista no Modo leve e nos Pontos nas peças com efeito, guardadas no arquivo.
+"""As escolhas do artista no Modo leve, guardadas no arquivo.
 
-Os controles continuam no Window Manager, que vale para a sessão e para todas as cenas do arquivo. A cada mudança, `leve` e
-`modo_leve` passam o valor também à `PropertyGroup` `opcoes_da_janela` de cada cena do arquivo, que o Blender grava no
+Os controles continuam no Window Manager, que vale para a sessão e para todas as cenas do arquivo. A cada mudança, o
+`modo_leve` passa o valor também à `PropertyGroup` `opcoes_da_janela` de cada cena do arquivo, que o Blender grava no
 `.blend`; antes de salvar, todas as cenas recebem de novo os valores (uma cena criada depois da última mudança também). Ao
-abrir um arquivo (`load_post`), `leve` e `modo_leve` leem as escolhas da cena aberta e se aplicam. Num arquivo de antes, sem
+abrir um arquivo (`load_post`), o `modo_leve` lê as escolhas da cena aberta e as aplica. Num arquivo de antes, sem
 elas, a PropertyGroup devolve o padrão, que é o valor de partida do dados.json.
 
-Só a escolha vai para o arquivo. O lugar do foco, a trava do foco, as peças na placa e o que o Modo leve muda nelas não vão.
+Só a escolha vai para o arquivo. As peças na placa e o que o Modo leve muda nelas não vão.
 """
 from collections.abc import Iterable
 

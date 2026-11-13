@@ -60,17 +60,6 @@ class Visor:
 
 
 @dataclass(frozen=True)
-class Controle:
-    """Um controle dos Pontos nas peças com efeito: o nome que o artista vê, a descrição, o valor de partida, os limites e o passo."""
-    nome: str
-    descricao: str
-    partida: int
-    minimo: int
-    maximo: int
-    passo: int
-
-
-@dataclass(frozen=True)
 class CopiaReduzida:
     """Os nomes da cópia reduzida das peças com efeito no Modo leve (copia_reduzida.py)."""
     nome_da_colecao: str
@@ -85,8 +74,6 @@ class ModoLeve:
     propriedade_da_cena: str          # até a 1.16, a fração na janela; o complemento só a apaga, o nuvens-blender ainda a lê
     nome_do_no: str
     semente: int
-    pontos: Controle                  # em %
-    fim_da_descricao: str             # vai no fim da descrição de cada controle
     propriedades_da_cena: dict[str, str]   # as do foco, que a 1.13 gravava; o complemento só as apaga das cenas
     sem_limite_m: float
     raio_da_selecao_px: int           # o quadrado lido em volta do mouse na seleção por clique do Modo leve
@@ -205,25 +192,16 @@ def visor(arquivo: Path = ARQUIVO) -> Visor:
                  str(v["rotulo_da_fita_no_cabecalho"]), str(v["nome_da_fonte"]))
 
 
-def _controle(t: dict) -> Controle:
-    c = Controle(str(t["nome"]), str(t["descricao"]), int(t["partida"]), int(t["minimo"]), int(t["maximo"]), int(t["passo"]))
-    if not c.minimo <= c.partida <= c.maximo or c.passo < 1:
-        raise ValueError(f"modo_leve: precisa de mínimo <= partida <= máximo e passo de pelo menos 1; veio {c}")
-    return c
-
-
 def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     m = _tabela(arquivo)["modo_leve"]
     propriedades = {str(k): str(v) for k, v in m["propriedades_da_cena"].items()}
     faltam = {"foco", "raio_do_foco_m", "fim_da_transicao_m", "fracao_fora_do_foco"} - set(propriedades)
     if faltam:
         raise ValueError(f"modo_leve.propriedades_da_cena: faltam {sorted(faltam)}")
-    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), _controle(m["pontos"]), str(m["fim_da_descricao"]), propriedades, float(m["sem_limite_m"]),
+    leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), propriedades, float(m["sem_limite_m"]),
                     int(m["raio_da_selecao_px"]), CopiaReduzida(**{k: str(v) for k, v in m["copia_reduzida"].items()}))
     if "{peca}" not in leve.copia.nome_da_copia:
         raise ValueError("modo_leve.copia_reduzida.nome_da_copia: precisa de {peca}")
-    if leve.pontos.minimo < 1 or leve.pontos.maximo != 100:
-        raise ValueError("modo_leve.pontos: vai de pelo menos 1 a 100")
     if leve.raio_da_selecao_px < 0:
         raise ValueError("modo_leve.raio_da_selecao_px: não pode ser negativo")
     return leve
