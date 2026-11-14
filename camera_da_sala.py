@@ -4,6 +4,9 @@ A câmera guarda dois tipos de parâmetro. Os da sala (medidas, olho do público
 módulo os escreve a partir do sala.json ao abrir um arquivo e antes de cada render, e o render.py do nuvens-blender, antes de
 desenhar. Os do artista (`horizonte`, `alongamento`, `perto`, `aproximacao`) ficam na câmera e não são tocados.
 
+Na Sala dos artistas, a câmera da sala inteira chega com os dados vinculados; ao soltar a Sala e ao abrir um arquivo, os
+dados dela são liberados também (`liberar_os_dados`).
+
 Uma câmera é da sala quando é do tipo personalizado (OSL) e tem os parâmetros `horizonte` e `alongamento`. Câmera vinculada
 de outro arquivo não se escreve: ela recebe os valores no arquivo dela.
 
@@ -11,6 +14,7 @@ Sem importar nada do complemento, para o render.py carregá-lo sozinho.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 import bpy
@@ -41,6 +45,20 @@ def escrever(dados: bpy.types.Camera, sala: Sala) -> None:
             dados.cycles_custom[chave] = valor
 
 
+def liberar_os_dados(objetos: Iterable[bpy.types.Object]) -> int:
+    """Câmera da sala de uma Sala liberada (Library Override) com os dados ainda vinculados: libera também os dados, como o
+    artista faria no Outliner (Library Override > Make no dado da câmera), para o horizonte e o alongamento serem editados e
+    animados nela. Devolve quantas."""
+    liberadas = 0
+    for objeto in objetos:
+        if (objeto.type != "CAMERA" or objeto.override_library is None or objeto.data.library is None
+                or not eh_da_sala(objeto.data)):
+            continue
+        objeto.data = objeto.data.override_create(remap_local_usages=True)
+        liberadas += 1
+    return liberadas
+
+
 def escrever_em_todas(sala: Sala) -> int:
     """Escreve a sala nas câmeras da sala deste arquivo; devolve quantas."""
     cameras = [c for c in bpy.data.cameras if c.library is None and eh_da_sala(c)]
@@ -55,15 +73,21 @@ def _escrever_a_sala(*_: object) -> None:
     escrever_em_todas(dados.sala())
 
 
-HANDLERS = (bpy.app.handlers.load_post, bpy.app.handlers.render_init)
+@bpy.app.handlers.persistent
+def _ao_abrir(*_: object) -> None:
+    liberar_os_dados(bpy.data.objects)
+    _escrever_a_sala()
+
+
+HANDLERS = ((bpy.app.handlers.load_post, _ao_abrir), (bpy.app.handlers.render_init, _escrever_a_sala))
 
 
 def register() -> None:
-    for lista in HANDLERS:
-        lista.append(_escrever_a_sala)
+    for lista, funcao in HANDLERS:
+        lista.append(funcao)
 
 
 def unregister() -> None:
-    for lista in HANDLERS:
-        if _escrever_a_sala in lista:
-            lista.remove(_escrever_a_sala)
+    for lista, funcao in HANDLERS:
+        if funcao in lista:
+            lista.remove(funcao)

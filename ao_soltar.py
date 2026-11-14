@@ -13,7 +13,7 @@ SELECTED_AND_CONTENT (a coleção e tudo dentro dela, editável) é aceito; outr
 import bpy
 from mathutils import Matrix
 
-from . import dados
+from . import camera_da_sala, dados
 
 SOLTAR = "OBJECT_OT_collection_external_asset_drop"
 LIBERAR_TUDO = "SELECTED_AND_CONTENT"
@@ -59,6 +59,7 @@ def liberar(cena: bpy.types.Scene, camada: bpy.types.ViewLayer, vazio: bpy.types
     # recebem a mesma conta, para a sala ficar onde foi solta.
     lugar = vazio.matrix_world @ Matrix.Translation(-colecao.instance_offset)
     liberada = colecao.override_hierarchy_create(cena, camada, reference=vazio, do_fully_editable=True)
+    camera_da_sala.liberar_os_dados(liberada.all_objects)
     bpy.data.objects.remove(vazio)
     if colecao.get(PROPRIEDADE_DO_LUGAR, False):
         return liberada
