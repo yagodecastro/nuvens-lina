@@ -10,12 +10,14 @@
   por um modificador só da janela (reducao), malha com o Pontos da nuvem ou nuvem de pontos nativa (pontos_da_peca).
 - selecao_na_placa: o clique que seleciona a peça desenhada pela placa, com o Modo leve ligado.
 - opcoes: as escolhas do Modo leve, guardadas nas cenas do arquivo.
+- camera_da_sala: as medidas da sala de sala.json na câmera da sala inteira do storyboard, ao abrir e antes de cada render.
 
 Uma parte nova (por exemplo a trava das tomadas no Gitea) entra como outro módulo nesta lista.
 """
 from . import (
     ao_soltar,
     ao_vivo,
+    camera_da_sala,
     leve,
     marcas,
     modo_leve,
@@ -25,7 +27,7 @@ from . import (
     visor,
 )
 
-PARTES = (ao_soltar, visor, ao_vivo, renderizar, marcas, leve, modo_leve, selecao_na_placa)
+PARTES = (ao_soltar, camera_da_sala, visor, ao_vivo, renderizar, marcas, leve, modo_leve, selecao_na_placa)
 
 
 def register() -> None:
