@@ -119,8 +119,8 @@ def _selecionar(contexto: bpy.types.Context, objeto: bpy.types.Object, somar: bo
     camada.objects.active = objeto
 
 
-class SALA_OT_selecionar_na_placa(bpy.types.Operator):
-    bl_idname = "sala.selecionar_na_placa"
+class NUVENS_OT_selecionar_na_placa(bpy.types.Operator):
+    bl_idname = "nuvens.selecionar_na_placa"
     bl_label = "Selecionar peça desenhada pela placa"
     bl_options = {"UNDO"}   # noqa: RUF012
 
@@ -151,13 +151,13 @@ _atalhos: list[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]] = []
 
 
 def register() -> None:
-    bpy.utils.register_class(SALA_OT_selecionar_na_placa)
+    bpy.utils.register_class(NUVENS_OT_selecionar_na_placa)
     teclado = bpy.context.window_manager.keyconfigs.addon
     if teclado is None:   # Blender sem janela
         return
     mapa = teclado.keymaps.new(name="3D View", space_type="VIEW_3D")
     for somar in (False, True):
-        item = mapa.keymap_items.new(SALA_OT_selecionar_na_placa.bl_idname, "LEFTMOUSE", "PRESS", shift=somar)
+        item = mapa.keymap_items.new(NUVENS_OT_selecionar_na_placa.bl_idname, "LEFTMOUSE", "PRESS", shift=somar)
         item.properties.somar = somar
         _atalhos.append((mapa, item))
 
@@ -166,4 +166,4 @@ def unregister() -> None:
     for mapa, item in _atalhos:
         mapa.keymap_items.remove(item)
     _atalhos.clear()
-    bpy.utils.unregister_class(SALA_OT_selecionar_na_placa)
+    bpy.utils.unregister_class(NUVENS_OT_selecionar_na_placa)

@@ -1,6 +1,6 @@
 """Modo leve: as nuvens desenhadas direto pela placa de vídeo, só na janela.
 
-O botão *Modo leve* (cabeçalho da 3D View e aba Sala, desligado ao começar) troca o jeito de desenhar: as peças sem efeito
+O botão *Modo leve* (cabeçalho da 3D View e aba Nuvens, desligado ao começar) troca o jeito de desenhar: as peças sem efeito
 vão pela placa (`desenho_na_placa.py`), e as com efeito ganham um modificador de redução (`reducao.py`), com a parte dos
 pontos que a mesma *Densidade* pede para ela. Desligado, a janela mostra tudo como no render. O botão e os controles ficam no Window Manager, e a escolha
 do artista vai também para o `.blend` (`opcoes.py`): ao abrir o arquivo, o Modo leve religa se estava ligado. O que o
@@ -55,11 +55,11 @@ import numpy as np
 from gpu_extras.batch import batch_for_shader
 
 from . import (
-    ao_vivo,
     campo_de_visao,
     desenho_na_placa,
     leve,
     marca_do_modo_leve,
+    no_visor,
     opcoes,
     pontos_da_peca,
     reducao,
@@ -642,7 +642,7 @@ def _passo_da_carga() -> bool:
 
 def _redesenhar() -> None:
     leve.redesenhar()
-    ao_vivo.pedir()
+    no_visor.pedir()
 
 
 # ---- handlers ----
@@ -869,7 +869,7 @@ def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.t
 # ---- a interface ----
 
 def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, com_lista: bool) -> None:
-    """O menu do cabeçalho mostra só o resumo; a aba Sala lista também as peças que ficaram no Geometry Nodes, com o motivo."""
+    """O menu do cabeçalho mostra só o resumo; a aba Nuvens lista também as peças que ficaram no Geometry Nodes, com o motivo."""
     gerenciador = contexto.window_manager
     layout.prop(gerenciador, PROPRIEDADE_DO_BOTAO, toggle=True, icon="LIGHTPROBE_SPHERE" if _M.ligado else "POINTCLOUD_DATA")
     coluna = layout.column()
@@ -925,18 +925,17 @@ def _texto_em_linhas(layout: bpy.types.UILayout, texto: str) -> None:
         layout.label(text=linha)
 
 
-class SALA_PT_modo_leve(bpy.types.Panel):
+class NUVENS_PT_modo_leve(bpy.types.Panel):
     bl_label = PLACA.nome_do_botao
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
-    bl_category = "Sala"
-    bl_order = 0
+    bl_category = "Nuvens"
 
     def draw(self, contexto: bpy.types.Context) -> None:
         _desenhar_o_painel(self.layout, contexto, com_lista=True)
 
 
-class SALA_PT_modo_leve_menu(bpy.types.Panel):
+class NUVENS_PT_modo_leve_menu(bpy.types.Panel):
     """O menu ao lado do botão no cabeçalho: os controles do Modo leve, sem a lista das peças."""
     bl_label = PLACA.nome_do_botao
     bl_space_type = "VIEW_3D"
@@ -949,7 +948,7 @@ class SALA_PT_modo_leve_menu(bpy.types.Panel):
 def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
     linha = menu.layout.row(align=True)
     linha.prop(contexto.window_manager, PROPRIEDADE_DO_BOTAO, toggle=True, text=PLACA.nome_do_botao)
-    linha.popover(panel=SALA_PT_modo_leve_menu.__name__, text="")
+    linha.popover(panel=NUVENS_PT_modo_leve_menu.__name__, text="")
 
 
 def _desenhar_o_selo() -> None:
@@ -1011,13 +1010,7 @@ def _desenhar_na_vista() -> None:
                                                      regiao.height, recorte))
 
 
-CLASSES = (SALA_PT_modo_leve_menu,)
-
-
-def registrar_o_painel_da_aba() -> None:
-    """O painel da aba Sala é registrado antes dos outros painéis da aba (`__init__.py`): o Blender não ordena por `bl_order`
-    abaixo de zero (um painel com -1 ficou depois dos de 0) e, entre painéis de mesma ordem, vale o registro."""
-    bpy.utils.register_class(SALA_PT_modo_leve)
+CLASSES = (NUVENS_PT_modo_leve, NUVENS_PT_modo_leve_menu)
 
 
 Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
@@ -1068,4 +1061,3 @@ def unregister() -> None:
         delattr(bpy.types.WindowManager, nome)
     for classe in reversed(CLASSES):
         bpy.utils.unregister_class(classe)
-    bpy.utils.unregister_class(SALA_PT_modo_leve)
