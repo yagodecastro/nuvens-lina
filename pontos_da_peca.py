@@ -1,7 +1,7 @@
 """Os pontos de uma peça, nas duas formas que o Modo leve aceita (desde a 1.18.0): a antiga, malha só de vértices com o
 modificador "Pontos da nuvem", e a nativa, objeto Point Cloud com o atributo da cor (`tipo_da_peca_nativa` e `atributo_da_cor`
-no dados.json), sem modificador próprio. Ler e gravar um atributo de ponto (posição, cor, raio, `id` e os outros) passa só
-por `ler` e `gravar`, para a placa (`desenho_na_placa`) e a cópia reduzida (`copia_reduzida`) tratarem as duas formas igual."""
+no dados.json), sem modificador próprio. Ler um atributo de ponto (posição, cor, raio e os outros) passa só por `ler`, para
+a placa (`desenho_na_placa`) e a redução (`reducao`) tratarem as duas formas igual."""
 import bpy
 import numpy as np
 
@@ -10,8 +10,8 @@ from . import placa_dados
 PLACA = placa_dados.placa()
 Dados = bpy.types.Mesh | bpy.types.PointCloud
 
-# Tipo de atributo: (campo do foreach, números por ponto, tipo no numpy). A cor em byte vai por `color_srgb`, que lê e grava o
-# byte como está.
+# Tipo de atributo: (campo do foreach, números por ponto, tipo no numpy). A cor em byte vai por `color_srgb`, que lê o byte
+# como está.
 TIPOS: dict[str, tuple[str, int, type]] = {
     "FLOAT": ("value", 1, np.float32), "INT": ("value", 1, np.int32), "INT8": ("value", 1, np.int32),
     "BOOLEAN": ("value", 1, np.bool_), "FLOAT_VECTOR": ("vector", 3, np.float32), "FLOAT2": ("vector", 2, np.float32),
@@ -86,21 +86,3 @@ def raios(dados: Dados, escolhidos: np.ndarray | None = None) -> np.ndarray | No
         return ler(dados, PLACA.atributo_do_raio, escolhidos=escolhidos).ravel()
     return None
 
-
-def gravar(dados: Dados, nome: str, tipo: str, valores: np.ndarray) -> None:
-    """Grava um atributo de ponto, criando-o se a peça ainda não o tem."""
-    atributo = dados.attributes.get(nome)
-    if atributo is None:
-        atributo = dados.attributes.new(nome, tipo, "POINT")
-    atributo.data.foreach_set(TIPOS[tipo][0], np.ascontiguousarray(valores).ravel())
-
-
-def nova(nativa: bool, nome: str, total: int) -> Dados:
-    """Dados novos com `total` pontos: nuvem de pontos, na peça nativa, ou malha só de vértices."""
-    if nativa:
-        nuvem = bpy.data.pointclouds.new(nome)
-        nuvem.resize(total)
-        return nuvem
-    malha = bpy.data.meshes.new(nome)
-    malha.vertices.add(total)
-    return malha

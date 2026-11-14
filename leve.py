@@ -7,7 +7,7 @@ cópia reduzida (1.17.0), essa redução dobraria: o complemento as apaga das ce
 elas, o grupo deixa a peça inteira.
 
 O controle *Pontos nas peças com efeito* (até a 1.14, *Pontos na janela*; propriedade `pontos_na_janela`) saiu na 1.18.0: a
-cópia reduzida segue a mesma *Densidade* das peças na placa (`modo_leve.py`). Um arquivo que ainda guarda o valor dele nas
+peça com efeito segue a mesma *Densidade* das peças na placa (`modo_leve.py`; desde a 1.19.0, pela redução, `reducao.py`). Um arquivo que ainda guarda o valor dele nas
 `opcoes_da_janela` da cena abre normalmente: o Blender guarda o valor sem dono e ninguém o lê.
 """
 import bpy
