@@ -1,7 +1,7 @@
 """Desenho das peças pela placa no Modo leve: o que a 3D View, o visor ao vivo e a seleção por clique chamam.
 
 Contrato entre as frentes do Modo leve: as assinaturas de `Vista`, `pecas_na_placa`, `desenhar` e `desenhar_para_selecao` são
-fixas. Quem desenha numa textura fora da tela (o visor, `ao_vivo.py`, e a seleção, `selecao_na_placa.py`) liga a textura e
+fixas. Quem desenha numa textura fora da tela (o visor da Sala imersiva, por `no_visor.py`, e a seleção, `selecao_na_placa.py`) liga a textura e
 chama estas funções com as matrizes da câmera dela; nenhuma delas liga ou desliga textura por conta própria.
 
 Cada ponto tem uma sorte fixa (`campo_de_visao.sorte_de_cada_ponto`) e aparece quando ela fica abaixo da parte que a
