@@ -6,8 +6,8 @@
 - renderizar: o que sai pelo motor da cena e cria coisas no arquivo: Renderizar a fita e as câmeras da cena.
 - marcas: as arestas da sala, a letra de cada parede e o teto, desenhados por cima da vista do olho do visor.
 - leve: apaga das cenas as propriedades que as versões até a 1.16 gravavam.
-- modo_leve: o botão Modo leve, que desenha as nuvens sem efeito direto pela placa (desenho_na_placa) e as com efeito por uma
-  cópia reduzida (copia_reduzida), malha com o Pontos da nuvem ou nuvem de pontos nativa (pontos_da_peca).
+- modo_leve: o botão Modo leve, que desenha as nuvens sem efeito direto pela placa (desenho_na_placa) e reduz as com efeito
+  por um modificador só da janela (reducao), malha com o Pontos da nuvem ou nuvem de pontos nativa (pontos_da_peca).
 - selecao_na_placa: o clique que seleciona a peça desenhada pela placa, com o Modo leve ligado.
 - opcoes: as escolhas do Modo leve, guardadas nas cenas do arquivo.
 

@@ -60,13 +60,21 @@ class Visor:
 
 
 @dataclass(frozen=True)
-class CopiaReduzida:
-    """Os nomes da cópia reduzida das peças com efeito no Modo leve (copia_reduzida.py)."""
-    nome_da_colecao: str
-    nome_da_copia: str                # com {peca}
-    propriedade_da_copia: str         # no objeto da cópia, com o nome completo da peça
-    propriedade_da_amostra: str       # na malha reduzida
+class Reducao:
+    """Os nomes da redução das peças com efeito no Modo leve (reducao.py)."""
+    nome_do_modificador: str
+    nome_do_grupo: str                # com {atributos}
+    propriedade_do_grupo: str         # no grupo de nós, com os atributos de ponto que ele leva
+    entrada_da_parte: str             # a entrada do grupo com a parte dos pontos, de 0 a 1
+    entrada_do_material: str          # a entrada do grupo com o material da peça, que os pontos novos levam
     atributo_do_id: str               # o número de cada ponto na peça inteira
+
+
+@dataclass(frozen=True)
+class RestosDaCopia:
+    """As marcas da cópia reduzida da 1.17 e da 1.18, que um salvamento automático dessas versões pode ter gravado."""
+    propriedade_da_copia: str         # no objeto da cópia e na coleção dela
+    propriedade_da_amostra: str       # nos dados reduzidos
 
 
 @dataclass(frozen=True)
@@ -77,7 +85,8 @@ class ModoLeve:
     propriedades_da_cena: dict[str, str]   # as do foco, que a 1.13 gravava; o complemento só as apaga das cenas
     sem_limite_m: float
     raio_da_selecao_px: int           # o quadrado lido em volta do mouse na seleção por clique do Modo leve
-    copia: CopiaReduzida
+    reducao: Reducao
+    restos_da_copia: RestosDaCopia
 
 
 @dataclass(frozen=True)
@@ -199,9 +208,10 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     if faltam:
         raise ValueError(f"modo_leve.propriedades_da_cena: faltam {sorted(faltam)}")
     leve = ModoLeve(str(m["propriedade_da_cena"]), str(m["nome_do_no"]), int(m["semente"]), propriedades, float(m["sem_limite_m"]),
-                    int(m["raio_da_selecao_px"]), CopiaReduzida(**{k: str(v) for k, v in m["copia_reduzida"].items()}))
-    if "{peca}" not in leve.copia.nome_da_copia:
-        raise ValueError("modo_leve.copia_reduzida.nome_da_copia: precisa de {peca}")
+                    int(m["raio_da_selecao_px"]), Reducao(**{k: str(v) for k, v in m["reducao"].items()}),
+                    RestosDaCopia(**{k: str(v) for k, v in m["restos_da_copia_reduzida"].items()}))
+    if "{atributos}" not in leve.reducao.nome_do_grupo:
+        raise ValueError("modo_leve.reducao.nome_do_grupo: precisa de {atributos}")
     if leve.raio_da_selecao_px < 0:
         raise ValueError("modo_leve.raio_da_selecao_px: não pode ser negativo")
     return leve

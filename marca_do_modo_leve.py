@@ -3,9 +3,10 @@
 Ao tirar a peça do desenho do Blender, o Modo leve muda até dois campos dela: liberada ou local, o `show_viewport` do
 "Pontos da nuvem" (para desligado) e o `display_type` (para caixa, `BOUNDS`); só vinculada, o olho (fechado). A peça em nuvem
 de pontos nativa (Point Cloud, desde a 1.18.0) não tem o "Pontos da nuvem": a marca dela fica com `modificador` None, e só
-o `display_type` (e os efeitos) contam. A peça com
-efeito que vira cópia reduzida (`copia_reduzida.py`, desde a 1.17.0) tem desligado na janela também cada outro modificador
-que estava ligado, cujos nomes vão em `desligados`. A `Marca` guarda o valor que cada campo tinha antes. Devolver olha campo por campo: volta ao valor de antes só o campo que ainda está
+o `display_type` (e os efeitos) contam. Na 1.17 e na
+1.18, a peça com efeito que virava cópia reduzida tinha desligado na janela também cada outro modificador que estava ligado,
+cujos nomes iam em `desligados`; desde a 1.19.0 a peça com efeito só ganha o modificador de redução (`reducao.py`) e nada
+vai em `desligados`, que fica para devolver o que um salvamento automático dessas versões gravou. A `Marca` guarda o valor que cada campo tinha antes. Devolver olha campo por campo: volta ao valor de antes só o campo que ainda está
 como o Modo leve o deixou; o campo que o artista mudou depois fica como ele quis.
 
 As marcas das peças aplicadas também vão para o arquivo, num texto JSON na camada de vista (`PROPRIEDADE`): o salvamento

@@ -59,8 +59,8 @@ def parte_pela_distancia(distancia_m: float, cheia_ate_m: float, parte_minima: f
 
 
 def degrau_acima(parte: float, degraus: tuple[float, ...]) -> float:
-    """O menor degrau que não fica abaixo da parte (o último, se ela passar de todos). A cópia reduzida de uma peça com efeito
-    só é refeita quando o degrau muda, e não a cada passo do olho."""
+    """O menor degrau que não fica abaixo da parte (o último, se ela passar de todos). A redução de uma peça com efeito só
+    muda quando o degrau muda, e não a cada passo do olho."""
     return next((d for d in degraus if d >= parte), degraus[-1])
 
 
