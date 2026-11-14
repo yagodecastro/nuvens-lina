@@ -99,6 +99,7 @@ class _Estado:
     ligado: bool = False
     pecas: dict[str, Peca] = None   # type: ignore[assignment]
     ocupado: bool = False
+    salvando: bool = False          # entre o save_pre e o save_post: a classificação não aplica nada (ver `_antes_de_salvar`)
     com_handlers: bool = False
     desligando: bool = False        # o botão foi desligado e as peças voltam ao Geometry Nodes uma por vez
     progresso: float = 1.0          # a parte dos pontos que a vista pede e já está na placa (ver `_medir_o_progresso`)
@@ -469,7 +470,7 @@ def _passo() -> None:
 def reclassificar() -> None:
     """Classifica de novo as peças e entrega ao desenho as que vão pela placa. Sem efeito com o Modo leve desligado. Um erro
     vai ao console e ao painel (`_registrar_o_erro`)."""
-    if not _M.ligado or _M.ocupado or _M.desligando:
+    if not _M.ligado or _M.ocupado or _M.desligando or _M.salvando:
         return
     _M.ocupado = True
     try:
@@ -694,12 +695,16 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
 
 @bpy.app.handlers.persistent
 def _antes_de_salvar(_arquivo: str, _grafo: object = None) -> None:
+    """Devolve as peças e tira a redução antes de gravar. Entre o save_pre e a gravação o Blender ainda avalia a cena (para a
+    miniatura do arquivo), e o depsgraph_update_post aplicaria tudo de novo: até o save_post, a classificação fica parada."""
     if _M.ligado:
+        _M.salvando = True
         _devolver_tudo()   # com as marcas: o arquivo salvo não as leva
 
 
 @bpy.app.handlers.persistent
 def _depois_de_salvar(_arquivo: str, _grafo: object = None) -> None:
+    _M.salvando = False
     reclassificar()
 
 
@@ -740,7 +745,8 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
 
 HANDLERS_DA_JANELA = ((bpy.app.handlers.depsgraph_update_post, _ao_mudar), (bpy.app.handlers.frame_change_post, _ao_mudar_o_quadro),
                       (bpy.app.handlers.undo_post, _depois_de_desfazer), (bpy.app.handlers.redo_post, _depois_de_desfazer),
-                      (bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar))
+                      (bpy.app.handlers.save_pre, _antes_de_salvar), (bpy.app.handlers.save_post, _depois_de_salvar),
+                      (bpy.app.handlers.save_post_fail, _depois_de_salvar))
 
 
 def _por_handlers() -> None:
@@ -768,7 +774,7 @@ def _comecar() -> None:
     """Liga o Modo leve: as peças sem efeito vão para a placa, uma por vez, e saem do desenho do Blender."""
     _M.pecas.clear()
     _M.erros.clear()
-    _M.erro_geral, _M.refazer = "", False
+    _M.erro_geral, _M.refazer, _M.salvando = "", False, False
     _M.ligado = True
     _por_handlers()
     if not bpy.app.timers.is_registered(_carregar_uma):
