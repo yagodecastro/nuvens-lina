@@ -211,12 +211,12 @@ def _identificador(grupo: bpy.types.GeometryNodeTree, nome: str) -> str:
 
 
 def _material(objeto: bpy.types.Object) -> bpy.types.Material | None:
-    """O material da peça, que os pontos novos levam. As peças têm um só; com mais, a redução não saberia qual vai em cada
-    ponto."""
-    materiais = objeto.data.materials
-    if len(materiais) > 1:
-        raise ValueError(f"a peça tem {len(materiais)} materiais; a redução só leva um")
-    return materiais[0] if materiais else None
+    """O material da peça, que os pontos novos levam: o do slot, que respeita o vínculo dele (Data ou Object; o artista troca o
+    material da peça no objeto). As peças têm um só; com mais, a redução não saberia qual vai em cada ponto."""
+    slots = objeto.material_slots
+    if len(slots) > 1:
+        raise ValueError(f"a peça tem {len(slots)} materiais; a redução só leva um")
+    return slots[0].material if slots else None
 
 
 def tirar(objeto: bpy.types.Object) -> None:
