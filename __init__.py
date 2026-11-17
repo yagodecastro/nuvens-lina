@@ -5,15 +5,16 @@ register e unregister:
 - leve: apaga das cenas as propriedades que as versões até a 1.16 gravavam.
 - modo_leve: o botão Modo leve, que desenha as nuvens sem efeito direto pela placa (desenho_na_placa) e reduz as com efeito
   por um modificador só da janela (reducao), malha com o Pontos da nuvem ou nuvem de pontos nativa (pontos_da_peca).
+- pecas_leves: as versões leves das peças, que o Modo leve vincula no lugar das completas; o arquivo é salvo apontando para elas.
 - selecao_na_placa: o clique que seleciona a peça desenhada pela placa, com o Modo leve ligado.
 - no_visor: as peças do Modo leve também no visor da Sala imersiva, quando ele está ligado.
 - opcoes: as escolhas do Modo leve, guardadas nas cenas do arquivo.
 
 Uma parte nova (por exemplo a trava das tomadas no Gitea) entra como outro módulo nesta lista.
 """
-from . import leve, modo_leve, no_visor, opcoes, selecao_na_placa
+from . import leve, modo_leve, no_visor, opcoes, pecas_leves, selecao_na_placa
 
-PARTES = (leve, modo_leve, selecao_na_placa, no_visor)
+PARTES = (leve, pecas_leves, modo_leve, selecao_na_placa, no_visor)
 
 
 def register() -> None:

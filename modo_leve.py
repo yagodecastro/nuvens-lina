@@ -61,6 +61,7 @@ from . import (
     marca_do_modo_leve,
     no_visor,
     opcoes,
+    pecas_leves,
     pontos_da_peca,
     reducao,
     selecao_na_placa,
@@ -737,6 +738,8 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     for nome, valor in escolhas.items():
         if getattr(gerenciador, nome) != valor:
             setattr(gerenciador, nome, valor)
+    if not ligado:
+        pecas_leves.para_as_completas()   # o arquivo é salvo apontando para as leves
     if getattr(gerenciador, PROPRIEDADE_DO_BOTAO) != ligado:
         setattr(gerenciador, PROPRIEDADE_DO_BOTAO, ligado)   # o update liga ou só guarda o desligado
     elif ligado:
@@ -775,6 +778,7 @@ def _comecar() -> None:
     _M.pecas.clear()
     _M.erros.clear()
     _M.erro_geral, _M.refazer, _M.salvando = "", False, False
+    pecas_leves.para_as_leves()
     _M.ligado = True
     _por_handlers()
     if not bpy.app.timers.is_registered(_carregar_uma):
@@ -825,6 +829,7 @@ def _devolver_uma() -> float | None:
     peca = next((p for p in _M.pecas.values() if _a_devolver(p)), None)
     if peca is None:
         _parar()
+        pecas_leves.para_as_completas()
         return None
     _devolver(peca)
     if peca.motivo == "reduzida":

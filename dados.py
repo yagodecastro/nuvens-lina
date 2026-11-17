@@ -36,6 +36,15 @@ class ModoLeve:
     restos_da_copia: RestosDaCopia
 
 
+@dataclass(frozen=True)
+class VersaoLeve:
+    """As peças leves (pecas_leves.py): o fim do nome do arquivo e, para o versao_leve.py do nuvens-blender, a parte dos pontos
+    que ficam e a semente do sorteio."""
+    sufixo: str
+    fracao_dos_pontos: float
+    semente: int
+
+
 def _tabela(arquivo: Path) -> dict[str, dict[str, object]]:
     return json.loads(arquivo.read_text(encoding="utf-8"))
 
@@ -58,4 +67,14 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
         raise ValueError("modo_leve.reducao.nome_do_grupo: precisa de {atributos}")
     if leve.raio_da_selecao_px < 0:
         raise ValueError("modo_leve.raio_da_selecao_px: não pode ser negativo")
+    return leve
+
+
+def versao_leve(arquivo: Path = ARQUIVO) -> VersaoLeve:
+    v = _tabela(arquivo)["modo_leve"]["versao_leve"]
+    leve = VersaoLeve(str(v["sufixo"]), float(v["fracao_dos_pontos"]), int(v["semente"]))
+    if not leve.sufixo:
+        raise ValueError("modo_leve.versao_leve.sufixo: não pode ser vazio")
+    if not 0 < leve.fracao_dos_pontos < 1:
+        raise ValueError(f"modo_leve.versao_leve.fracao_dos_pontos vai de 0 a 1, exclusivos; veio {leve.fracao_dos_pontos}")
     return leve
