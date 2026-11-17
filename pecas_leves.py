@@ -13,29 +13,13 @@ from . import dados
 VERSAO_LEVE = dados.versao_leve()
 
 
-def leve_de(caminho: str, sufixo: str = VERSAO_LEVE.sufixo) -> str | None:
-    """O caminho da versão leve de uma peça, ou None se `caminho` já é a leve ou não é um .blend."""
-    raiz, extensao = os.path.splitext(caminho)
-    if extensao != ".blend" or raiz.endswith(sufixo):
-        return None
-    return raiz + sufixo + extensao
-
-
-def completa_de(caminho: str, sufixo: str = VERSAO_LEVE.sufixo) -> str | None:
-    """O caminho da peça completa de uma versão leve, ou None se `caminho` não é uma versão leve."""
-    raiz, extensao = os.path.splitext(caminho)
-    if extensao != ".blend" or not raiz.endswith(sufixo):
-        return None
-    return raiz[:-len(sufixo)] + extensao
-
-
 def _trocas(para_leves: bool) -> list[tuple[bpy.types.Library, str]]:
     """As bibliotecas vinculadas direto pela cena que têm a outra versão no disco, com o caminho dela."""
     trocas = []
     for biblioteca in bpy.data.libraries:
         if biblioteca.parent is not None:
             continue
-        novo = leve_de(biblioteca.filepath) if para_leves else completa_de(biblioteca.filepath)
+        novo = VERSAO_LEVE.leve_de(biblioteca.filepath) if para_leves else VERSAO_LEVE.completa_de(biblioteca.filepath)
         if novo is not None and os.path.isfile(bpy.path.abspath(novo)):
             trocas.append((biblioteca, novo))
     return trocas

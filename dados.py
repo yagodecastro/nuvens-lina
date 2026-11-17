@@ -1,5 +1,6 @@
 """Lê dados.json, ao lado deste arquivo. Não depende do Blender, para os scripts do nuvens-blender lerem o mesmo arquivo."""
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +44,20 @@ class VersaoLeve:
     sufixo: str
     fracao_dos_pontos: float
     semente: int
+
+    def leve_de(self, caminho: str) -> str | None:
+        """O caminho da versão leve de uma peça, ou None se `caminho` já é a leve ou não é um .blend."""
+        raiz, extensao = os.path.splitext(caminho)
+        if extensao != ".blend" or raiz.endswith(self.sufixo):
+            return None
+        return raiz + self.sufixo + extensao
+
+    def completa_de(self, caminho: str) -> str | None:
+        """O caminho da peça completa de uma versão leve, ou None se `caminho` não é uma versão leve."""
+        raiz, extensao = os.path.splitext(caminho)
+        if extensao != ".blend" or not raiz.endswith(self.sufixo):
+            return None
+        return raiz[:-len(self.sufixo)] + extensao
 
 
 def _tabela(arquivo: Path) -> dict[str, dict[str, object]]:
