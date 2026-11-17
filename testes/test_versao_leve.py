@@ -6,7 +6,8 @@ assert _spec is not None and _spec.loader is not None
 dados = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(dados)
 
-LEVE = dados.VersaoLeve(sufixo="-leve", fracao_dos_pontos=0.1, semente=0)
+LEVE = dados.VersaoLeve(sufixo="-leve", fracao_dos_pontos=0.1, semente=0, titulo_da_lista="", ver_completa="", ver_leve="",
+                         sem_pecas="")
 
 
 def test_leve_e_completa_vao_e_voltam_pelo_caminho_relativo_da_cena() -> None:

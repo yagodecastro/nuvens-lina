@@ -39,11 +39,15 @@ class ModoLeve:
 
 @dataclass(frozen=True)
 class VersaoLeve:
-    """As peças leves (pecas_leves.py): o fim do nome do arquivo e, para o versao_leve.py do nuvens-blender, a parte dos pontos
-    que ficam e a semente do sorteio."""
+    """As peças leves (pecas_leves.py): o fim do nome do arquivo, os textos da lista do painel e do Outliner e, para o
+    versao_leve.py do nuvens-blender, a parte dos pontos que ficam e a semente do sorteio."""
     sufixo: str
     fracao_dos_pontos: float
     semente: int
+    titulo_da_lista: str
+    ver_completa: str
+    ver_leve: str
+    sem_pecas: str
 
     def leve_de(self, caminho: str) -> str | None:
         """O caminho da versão leve de uma peça, ou None se `caminho` já é a leve ou não é um .blend."""
@@ -87,7 +91,8 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
 
 def versao_leve(arquivo: Path = ARQUIVO) -> VersaoLeve:
     v = _tabela(arquivo)["modo_leve"]["versao_leve"]
-    leve = VersaoLeve(str(v["sufixo"]), float(v["fracao_dos_pontos"]), int(v["semente"]))
+    leve = VersaoLeve(str(v["sufixo"]), float(v["fracao_dos_pontos"]), int(v["semente"]), str(v["titulo_da_lista"]),
+                      str(v["ver_completa"]), str(v["ver_leve"]), str(v["sem_pecas"]))
     if not leve.sufixo:
         raise ValueError("modo_leve.versao_leve.sufixo: não pode ser vazio")
     if not 0 < leve.fracao_dos_pontos < 1:

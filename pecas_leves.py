@@ -25,6 +25,48 @@ def _trocas(para_leves: bool) -> list[tuple[bpy.types.Library, str]]:
     return trocas
 
 
+def biblioteca_de(id_: bpy.types.ID) -> bpy.types.Library | None:
+    """A biblioteca de onde vem um objeto ou uma coleção da cena: a da referência, se liberado; a dele, se só vinculado; a dos
+    dados, num objeto local com os dados vinculados."""
+    if id_.override_library is not None:
+        return id_.override_library.reference.library
+    if id_.library is not None:
+        return id_.library
+    dado = getattr(id_, "data", None)
+    return dado.library if isinstance(dado, bpy.types.ID) else None
+
+
+def pecas_com_as_duas() -> list[tuple[bpy.types.Library, bool]]:
+    """As bibliotecas vinculadas direto pela cena que têm a versão leve e a completa no disco, com True se estão na completa."""
+    pecas = []
+    for biblioteca in bpy.data.libraries:
+        if biblioteca.parent is not None:
+            continue
+        completa = VERSAO_LEVE.completa_de(biblioteca.filepath)
+        if completa is not None:
+            pecas.append((biblioteca, False))
+            continue
+        leve = VERSAO_LEVE.leve_de(biblioteca.filepath)
+        if leve is not None and os.path.isfile(bpy.path.abspath(leve)):
+            pecas.append((biblioteca, True))
+    return sorted(pecas, key=lambda par: par[0].name)
+
+
+def nome_da_peca(biblioteca: bpy.types.Library) -> str:
+    caminho = VERSAO_LEVE.completa_de(biblioteca.filepath) or biblioteca.filepath
+    return os.path.splitext(os.path.basename(caminho))[0]
+
+
+def trocar_uma(biblioteca: bpy.types.Library, completa: bool) -> bool:
+    """Põe uma peça na completa ou na leve; devolve se trocou."""
+    novo = VERSAO_LEVE.completa_de(biblioteca.filepath) if completa else VERSAO_LEVE.leve_de(biblioteca.filepath)
+    if novo is None or not os.path.isfile(bpy.path.abspath(novo)):
+        return False
+    biblioteca.filepath = novo
+    biblioteca.reload()
+    return True
+
+
 def _trocar(para_leves: bool) -> int:
     trocas = _trocas(para_leves)
     for biblioteca, novo in trocas:
