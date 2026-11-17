@@ -61,6 +61,7 @@ from . import (
     marca_do_modo_leve,
     no_visor,
     opcoes,
+    pecas_leves,
     pontos_da_peca,
     reducao,
     selecao_na_placa,
@@ -737,6 +738,8 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     for nome, valor in escolhas.items():
         if getattr(gerenciador, nome) != valor:
             setattr(gerenciador, nome, valor)
+    if not ligado:
+        pecas_leves.para_as_completas()   # o arquivo é salvo apontando para as leves
     if getattr(gerenciador, PROPRIEDADE_DO_BOTAO) != ligado:
         setattr(gerenciador, PROPRIEDADE_DO_BOTAO, ligado)   # o update liga ou só guarda o desligado
     elif ligado:
@@ -775,6 +778,7 @@ def _comecar() -> None:
     _M.pecas.clear()
     _M.erros.clear()
     _M.erro_geral, _M.refazer, _M.salvando = "", False, False
+    pecas_leves.para_as_leves()
     _M.ligado = True
     _por_handlers()
     if not bpy.app.timers.is_registered(_carregar_uma):
@@ -825,6 +829,7 @@ def _devolver_uma() -> float | None:
     peca = next((p for p in _M.pecas.values() if _a_devolver(p)), None)
     if peca is None:
         _parar()
+        pecas_leves.para_as_completas()
         return None
     _devolver(peca)
     if peca.motivo == "reduzida":
@@ -866,6 +871,93 @@ def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.t
     _redesenhar()
 
 
+# ---- uma peça completa ----
+
+def ver_pecas(bibliotecas: list[bpy.types.Library], completa: bool) -> int:
+    """Põe as peças destas bibliotecas na versão completa ou na leve, com o Modo leve ligado. Antes, as peças que vêm delas
+    saem da placa e da redução; depois, como num desfazer, os objetos são buscados de novo e a classificação as lê do zero."""
+    nomes = {b.name for b in bibliotecas}
+    for nome in [n for n, p in _M.pecas.items() if (b := pecas_leves.biblioteca_de(p.objeto)) is not None and b.name in nomes]:
+        peca = _M.pecas.pop(nome)
+        _devolver(peca)
+        if peca.motivo == "reduzida":
+            reducao.tirar(peca.objeto)
+        desenho_na_placa.liberar(nome)
+    trocadas = sum(pecas_leves.trocar_uma(bpy.data.libraries[nome], completa) for nome in sorted(nomes))
+    _depois_de_desfazer(bpy.context.scene)
+    _redesenhar()
+    return trocadas
+
+
+class NUVENS_OT_peca_completa(bpy.types.Operator):
+    """Mostra a peça com todos os pontos ou volta à versão leve. Ao abrir o arquivo, todas voltam às leves"""
+    bl_idname = "nuvens.peca_completa"
+    bl_label = "Peça completa"
+    bl_options = {"INTERNAL"}
+
+    biblioteca: bpy.props.StringProperty()  # type: ignore[valid-type]
+    completa: bpy.props.BoolProperty()  # type: ignore[valid-type]
+
+    @classmethod
+    def poll(cls, _contexto: bpy.types.Context) -> bool:
+        return _M.ligado and not _M.desligando
+
+    def execute(self, _contexto: bpy.types.Context) -> set[str]:
+        ver_pecas([bpy.data.libraries[self.biblioteca]], self.completa)
+        return {"FINISHED"}
+
+
+class NUVENS_OT_ver_selecionadas(bpy.types.Operator):
+    """As peças selecionadas no Outliner com todos os pontos, ou de volta à versão leve. Ao abrir o arquivo, todas voltam às
+    leves"""
+    bl_idname = "nuvens.ver_selecionadas"
+    bl_label = "Peças selecionadas completas"
+    bl_options = {"INTERNAL"}
+
+    completa: bpy.props.BoolProperty()  # type: ignore[valid-type]
+
+    @classmethod
+    def poll(cls, contexto: bpy.types.Context) -> bool:
+        return _M.ligado and not _M.desligando and bool(getattr(contexto, "selected_ids", None))
+
+    def execute(self, contexto: bpy.types.Context) -> set[str]:
+        com_as_duas = {b.name for b, _ in pecas_leves.pecas_com_as_duas()}
+        bibliotecas = {b.name: b for id_ in contexto.selected_ids
+                       if (b := pecas_leves.biblioteca_de(id_)) is not None and b.name in com_as_duas}
+        if not bibliotecas:
+            self.report({"WARNING"}, pecas_leves.VERSAO_LEVE.sem_pecas)
+            return {"CANCELLED"}
+        ver_pecas(list(bibliotecas.values()), self.completa)
+        return {"FINISHED"}
+
+
+def _no_outliner(menu: bpy.types.Menu, _contexto: bpy.types.Context) -> None:
+    if not _M.ligado:
+        return
+    menu.layout.separator()
+    menu.layout.operator(NUVENS_OT_ver_selecionadas.bl_idname, text=pecas_leves.VERSAO_LEVE.ver_completa,
+                         icon="POINTCLOUD_DATA").completa = True
+    menu.layout.operator(NUVENS_OT_ver_selecionadas.bl_idname, text=pecas_leves.VERSAO_LEVE.ver_leve).completa = False
+
+
+MENUS_DO_OUTLINER = (bpy.types.OUTLINER_MT_object, bpy.types.OUTLINER_MT_collection)
+
+
+def _desenhar_as_completas(layout: bpy.types.UILayout) -> None:
+    """Uma linha por peça com as duas versões: apertada, a peça está completa."""
+    coluna = layout.column(align=True)
+    coluna.label(text=pecas_leves.VERSAO_LEVE.titulo_da_lista)
+    pecas = pecas_leves.pecas_com_as_duas()
+    if not pecas:
+        _texto_em_linhas(coluna, pecas_leves.VERSAO_LEVE.sem_pecas)
+        return
+    for biblioteca, completa in pecas:
+        botao = coluna.operator(NUVENS_OT_peca_completa.bl_idname, text=pecas_leves.nome_da_peca(biblioteca), depress=completa,
+                                icon="CHECKBOX_HLT" if completa else "CHECKBOX_DEHLT")
+        botao.biblioteca = biblioteca.name
+        botao.completa = not completa
+
+
 # ---- a interface ----
 
 def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, com_lista: bool) -> None:
@@ -903,6 +995,8 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
         contagens.label(text=texto.format(quantas=quantas))
     if not com_lista:
         return
+    if not _M.desligando:
+        _desenhar_as_completas(layout)
     no_gn = [(nome, estado) for nome, estado in estados if estado not in (PLACA.motivos["placa"], PLACA.motivos["oculta"])]
     coluna = layout.column(align=True)
     for nome, estado in no_gn[:PLACA.painel.linhas_maximas]:
@@ -1010,7 +1104,7 @@ def _desenhar_na_vista() -> None:
                                                      regiao.height, recorte))
 
 
-CLASSES = (NUVENS_PT_modo_leve, NUVENS_PT_modo_leve_menu)
+CLASSES = (NUVENS_PT_modo_leve, NUVENS_PT_modo_leve_menu, NUVENS_OT_peca_completa, NUVENS_OT_ver_selecionadas)
 
 
 Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
@@ -1045,6 +1139,8 @@ def register() -> None:
     _desenhos.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(_desenhar_o_contorno, (), "WINDOW", "POST_PIXEL")))
     bpy.app.handlers.load_post.append(_ao_abrir)
     bpy.types.VIEW3D_HT_header.append(_no_cabecalho)
+    for menu in MENUS_DO_OUTLINER:
+        menu.append(_no_outliner)
     selecao_na_placa.ao_mudar_a_selecao = reclassificar
 
 
@@ -1054,6 +1150,8 @@ def unregister() -> None:
     if _ao_abrir in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_ao_abrir)
     bpy.types.VIEW3D_HT_header.remove(_no_cabecalho)
+    for menu in MENUS_DO_OUTLINER:
+        menu.remove(_no_outliner)
     for espaco, desenho in _desenhos:
         espaco.draw_handler_remove(desenho, "WINDOW")
     _desenhos.clear()
