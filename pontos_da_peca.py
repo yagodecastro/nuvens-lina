@@ -86,3 +86,11 @@ def raios(dados: Dados, escolhidos: np.ndarray | None = None) -> np.ndarray | No
         return ler(dados, PLACA.atributo_do_raio, escolhidos=escolhidos).ravel()
     return None
 
+
+
+def gravar(dados: Dados, nome: str, valores: np.ndarray) -> None:
+    """Grava num atributo de ponto que já existe os valores lidos por `ler` (sem `cor_em_srgb`)."""
+    atributo = dados.attributes[nome]
+    if atributo.data_type not in TIPOS:
+        raise ValueError(f"{dados.name}: o atributo {nome!r} é do tipo {atributo.data_type}, que o complemento não sabe gravar")
+    atributo.data.foreach_set(TIPOS[atributo.data_type][0], np.ascontiguousarray(valores).ravel())

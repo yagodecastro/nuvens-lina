@@ -58,6 +58,7 @@ from . import (
     campo_de_visao,
     desenho_na_placa,
     leve,
+    leves_locais,
     marca_do_modo_leve,
     no_visor,
     opcoes,
@@ -947,6 +948,8 @@ def _desenhar_as_completas(layout: bpy.types.UILayout) -> None:
     """Uma linha por peça com as duas versões: apertada, a peça está completa."""
     coluna = layout.column(align=True)
     coluna.label(text=pecas_leves.VERSAO_LEVE.titulo_da_lista)
+    if gerando := leves_locais.situacao():
+        _texto_em_linhas(coluna, gerando)
     pecas = pecas_leves.pecas_com_as_duas()
     if not pecas:
         _texto_em_linhas(coluna, pecas_leves.VERSAO_LEVE.sem_pecas)
