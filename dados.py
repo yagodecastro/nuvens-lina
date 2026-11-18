@@ -64,6 +64,16 @@ class VersaoLeve:
         return raiz[:-len(self.sufixo)] + extensao
 
 
+@dataclass(frozen=True)
+class GeradasNoComplemento:
+    """As versões leves que o próprio complemento grava (leves_locais.py), para as peças sem a versão leve na biblioteca."""
+    pasta: str                                   # dentro da pasta de usuário do complemento
+    intervalo_s: float                           # entre uma conferência da fila e a seguinte
+    nice_fora_do_windows: int
+    classes_do_processo_no_windows: tuple[str, ...]   # nomes de constantes do módulo subprocess
+    texto_gerando: str                           # com {peca} e {fila}
+
+
 def _tabela(arquivo: Path) -> dict[str, dict[str, object]]:
     return json.loads(arquivo.read_text(encoding="utf-8"))
 
@@ -98,3 +108,14 @@ def versao_leve(arquivo: Path = ARQUIVO) -> VersaoLeve:
     if not 0 < leve.fracao_dos_pontos < 1:
         raise ValueError(f"modo_leve.versao_leve.fracao_dos_pontos vai de 0 a 1, exclusivos; veio {leve.fracao_dos_pontos}")
     return leve
+
+
+def geradas_no_complemento(arquivo: Path = ARQUIVO) -> GeradasNoComplemento:
+    g = _tabela(arquivo)["modo_leve"]["versao_leve"]["geradas_no_complemento"]
+    geradas = GeradasNoComplemento(str(g["pasta"]), float(g["intervalo_s"]), int(g["nice_fora_do_windows"]),
+                                   tuple(str(c) for c in g["classes_do_processo_no_windows"]), str(g["texto_gerando"]))
+    if not geradas.pasta:
+        raise ValueError("modo_leve.versao_leve.geradas_no_complemento.pasta: não pode ser vazia")
+    if geradas.intervalo_s <= 0:
+        raise ValueError(f"modo_leve.versao_leve.geradas_no_complemento.intervalo_s precisa ser positivo; veio {geradas.intervalo_s}")
+    return geradas
