@@ -355,10 +355,14 @@ def liberar_tudo() -> None:
     _E.quadro_do_contorno = None
 
 
-def preparar(nome: str, objeto: bpy.types.Object) -> None:
+def preparar(nome: str, objeto: bpy.types.Object, grafo: bpy.types.Depsgraph | None = None) -> None:
     """Lê a posição e a cor da peça (e o raio, na nativa; precisa da linha principal) e a põe em ordem de sorte num processo
-    de fundo; o resultado chega por `recolher`."""
-    nuvem = objeto.data
+    de fundo; o resultado chega por `recolher`. Com o `grafo`, lê o resultado dos modificadores (a nuvem avaliada, só na
+    nativa) em vez da malha crua: é como a peça com efeito, parada, vai à placa."""
+    geometria = None if grafo is None else objeto.evaluated_get(grafo).evaluated_geometry()   # segura a nuvem avaliada até o fim da leitura
+    nuvem = objeto.data if geometria is None else geometria.pointcloud
+    if nuvem is None:
+        raise ValueError(f"{nome}: os modificadores não deixaram uma nuvem de pontos")
     if pontos_da_peca.quantos(nuvem) == 0:
         raise ValueError(f"{nome}: a peça não tem pontos")
     posicao = pontos_da_peca.posicoes(nuvem)

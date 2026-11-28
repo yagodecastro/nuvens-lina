@@ -44,9 +44,10 @@ Um erro na classificação ou na carga (`reclassificar` e o timer `_carregar_uma
 timer: se é de uma peça, ela fica no Geometry Nodes com o erro como motivo até o Modo leve ser religado; senão, o painel o
 mostra numa linha própria.
 """
+import time
 import traceback
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import blf
 import bpy
@@ -68,6 +69,7 @@ from . import (
     selecao_na_placa,
 )
 from .desenho_na_placa import Entrada
+from .leitura_do_efeito import Leitura
 from .marca_do_modo_leve import Agora, Devolucao, Marca
 from .opcoes import Propriedade
 
@@ -94,6 +96,7 @@ class Peca:
     raio_m: float = 0.0             # o raio do ponto, nas coordenadas da peça
     fracao: float = 1.0             # o Pontos no render (%) da peça antiga; 1 na nativa
     parte_da_reducao: float = 1.0   # o degrau da redução que a peça com efeito pediu por último
+    leitura: Leitura = field(default_factory=Leitura)   # o resultado dos efeitos que foi à placa (`leitura_do_efeito.py`)
 
 
 @dataclass
@@ -114,6 +117,9 @@ class _Estado:
 
 
 _M = _Estado(pecas={}, erros={})
+# Os motivos de uma peça com efeito que pode ter o modificador de redução: reduzida no Geometry Nodes, ou na placa (onde a redução
+# fica como estava, para a geometria dela não ser refeita; ver `_decidir_com_efeito`).
+COM_REDUCAO = ("reduzida", "efeito_na_placa")
 # O "Outline Selected" de cada 3D View, como o artista o deixou, enquanto o complemento o desliga (ver `_contorno_do_blender`).
 _contorno_guardado: dict[int, bool] = {}
 _identificadores: dict[str, dict[str, str]] = {}   # grupo de nós -> nome da entrada -> identificador no modificador
@@ -346,7 +352,7 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier | None, escondidas: set
         fica_no_gn("editando")
         return
     efeitos = _efeitos_ligados(objeto, modificador)
-    if peca.aplicado and efeitos:
+    if peca.aplicado and efeitos and peca.motivo != "efeito_na_placa":
         _devolver(peca)   # um efeito foi ligado com a peça na placa: ela volta e é decidida de novo
     if efeitos:
         _decidir_com_efeito(peca, modificador, efeitos, olhos)
@@ -389,6 +395,45 @@ def _parte_da_reducao(peca: Peca, olhos: list[np.ndarray]) -> float:
     return campo_de_visao.degrau_acima(parte, pd.degraus_da_reducao)
 
 
+def _pode_ir_pela_placa(peca: Peca) -> bool:
+    """A peça com efeito cujo resultado pode ir à placa: nativa, liberada ou local, e não selecionada (a selecionada fica no
+    Geometry Nodes inteiro, para o artista ver o efeito)."""
+    objeto = peca.objeto
+    return peca.modo == "override" and pontos_da_peca.e_nativa(objeto) and not objeto.select_get()
+
+
+def _precisa_ler_o_efeito(peca: Peca) -> bool:
+    """Se é hora de ler o resultado dos efeitos da peça: ela está no Geometry Nodes com efeito, a placa não tem (nem está
+    preparando) a leitura de como a peça está agora, e o Blender não refaz a geometria dela há `repouso_s`."""
+    if peca.motivo not in ("reduzida", "efeito") or not peca.visivel or not _pode_ir_pela_placa(peca):
+        return False
+    com_a_placa = peca.leitura.em_dia() and (desenho_na_placa.preparada(peca.nome, peca.objeto)
+                                             or desenho_na_placa.em_preparo(peca.nome))
+    return not com_a_placa and peca.leitura.parada(time.monotonic(), PLACA.efeito_avaliado.repouso_s)
+
+
+def _ler_o_efeito(peca: Peca) -> None:
+    """Lê o resultado inteiro dos efeitos da peça e o entrega ao preparo da placa. A redução, se a peça a tem, sai só para a
+    leitura e volta em seguida, no mesmo passo e antes de o Blender desenhar: o Geometry Nodes segue desenhando a peça reduzida
+    até a placa ter pontos dela. Os avisos de geometria refeita que essas trocas provocam entram na contagem da peça antes de a
+    leitura ser marcada, e a classificação não roda no meio delas."""
+    objeto = peca.objeto
+    reduzida = reducao.tem(objeto)
+    _M.ocupado = True
+    try:
+        if reduzida:
+            reducao.tirar(objeto)
+        try:
+            desenho_na_placa.preparar(peca.nome, objeto, bpy.context.evaluated_depsgraph_get())
+        finally:
+            if reduzida:
+                reducao.por(objeto, peca.parte_da_reducao)
+        bpy.context.evaluated_depsgraph_get()   # a redução que voltou já avaliada: a contagem de agora é a da leitura
+        peca.leitura.marcar_lida()
+    finally:
+        _M.ocupado = False
+
+
 def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier | None, efeitos: tuple[str, ...],
                         olhos: list[np.ndarray]) -> None:
     """A peça com efeito: reduzida, se ela é editável, não está selecionada e o degrau dela tira algum ponto; senão, inteira.
@@ -402,6 +447,18 @@ def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier | None, efei
     if peca.modo == "vinculada":
         fica_no_gn("efeito_vinculada")
         return
+    if _pode_ir_pela_placa(peca):
+        if peca.leitura.em_dia():
+            if desenho_na_placa.carregada(peca.nome, objeto):
+                _aplicar(peca, modificador)
+                raio = desenho_na_placa.raio_da_peca(peca.nome)
+                peca.raio_m, peca.fracao = (0.0 if raio is None else raio), 1.0
+                peca.destino, peca.motivo, peca.detalhe = "placa", "efeito_na_placa", efeitos[0]
+                return
+        else:
+            # O efeito mudou depois da leitura (ou ela nunca foi feita): o Geometry Nodes desenha até o efeito parar.
+            _devolver(peca)
+            desenho_na_placa.liberar(peca.nome)
     fracao = peca.parte_da_reducao = _parte_da_reducao(peca, olhos)
     if fracao >= 1:
         fica_no_gn("efeito")
@@ -442,7 +499,7 @@ def _passo() -> None:
         peca.objeto = objeto
         _M.em_curso = nome
         _decidir(peca, modificador, escondidas, olhos)
-        if peca.motivo != "reduzida" and peca.modo == "override":
+        if peca.motivo not in COM_REDUCAO and peca.modo == "override":
             reducao.tirar(objeto)
     _M.em_curso = None
     _contorno_do_blender(any(p.motivo == "selecionada" for p in _M.pecas.values()))
@@ -604,9 +661,17 @@ def _passo_da_carga() -> bool:
         if peca is not None and erro is not None:
             print("".join(traceback.format_exception(erro)))
             peca.motivo, peca.detalhe = "erro", f"{type(erro).__name__}: {erro}"
+            _M.erros[nome] = peca.detalhe   # a classificação não a põe na placa de novo até o Modo leve ser religado
             mudou = True
         if peca is not None:
             mudou = True
+    leitura = next((p for p in _M.pecas.values() if _precisa_ler_o_efeito(p)), None)
+    if leitura is not None:
+        _M.em_curso = leitura.nome
+        _ler_o_efeito(leitura)
+        _M.em_curso = None
+        reclassificar()
+        return True
     alvo = next((p for p in _M.pecas.values() if p.motivo == "carregando" and p.destino == "gn" and p.visivel
                  and not desenho_na_placa.em_preparo(p.nome) and not desenho_na_placa.preparada(p.nome, p.objeto)), None)
     if alvo is not None:
@@ -621,7 +686,7 @@ def _passo_da_carga() -> bool:
     for peca in _M.pecas.values():
         if not peca.visivel or not desenho_na_placa.preparada(peca.nome, peca.objeto):
             continue
-        if peca.destino != "placa" and peca.motivo != "carregando":
+        if peca.destino != "placa" and peca.motivo != "carregando" and not (peca.leitura.em_dia() and _pode_ir_pela_placa(peca)):
             continue
         pedido = pedidos[peca.nome] = _pontos_pedidos(peca, olhos)
         enviados = desenho_na_placa.pontos_enviados(peca.nome)
@@ -649,8 +714,22 @@ def _redesenhar() -> None:
 
 # ---- handlers ----
 
+def _anotar_as_atualizacoes(grafo: bpy.types.Depsgraph) -> None:
+    """Conta, em cada peça, as vezes em que o Blender refez a geometria dela: um efeito mudou, um modificador ligou, desligou
+    ou entrou. É o que diz se a leitura que a placa tem (`leitura_do_efeito.py`) ainda vale."""
+    agora = time.monotonic()
+    for atualizacao in grafo.updates:
+        if not atualizacao.is_updated_geometry or not isinstance(atualizacao.id, bpy.types.Object):
+            continue
+        peca = _M.pecas.get(atualizacao.id.name_full)
+        if peca is not None:
+            peca.leitura.refeita(agora)
+
+
 @bpy.app.handlers.persistent
-def _ao_mudar(_cena: bpy.types.Scene, _grafo: bpy.types.Depsgraph | None = None) -> None:
+def _ao_mudar(_cena: bpy.types.Scene, grafo: bpy.types.Depsgraph | None = None) -> None:
+    if grafo is not None:
+        _anotar_as_atualizacoes(grafo)
     reclassificar()
 
 
@@ -819,7 +898,7 @@ def _comecar_a_desligar() -> None:
 
 
 def _a_devolver(peca: Peca) -> bool:
-    return peca.aplicado or peca.motivo == "reduzida"
+    return peca.aplicado or peca.motivo in COM_REDUCAO
 
 
 def _devolver_uma() -> float | None:
@@ -833,7 +912,7 @@ def _devolver_uma() -> float | None:
         pecas_leves.para_as_completas()
         return None
     _devolver(peca)
-    if peca.motivo == "reduzida":
+    if peca.motivo in COM_REDUCAO:
         peca.motivo = "efeito"
         try:
             reducao.tirar(peca.objeto)
@@ -881,7 +960,7 @@ def ver_pecas(bibliotecas: list[bpy.types.Library], completa: bool) -> int:
     for nome in [n for n, p in _M.pecas.items() if (b := pecas_leves.biblioteca_de(p.objeto)) is not None and b.name in nomes]:
         peca = _M.pecas.pop(nome)
         _devolver(peca)
-        if peca.motivo == "reduzida":
+        if peca.motivo in COM_REDUCAO:
             reducao.tirar(peca.objeto)
         desenho_na_placa.liberar(nome)
     trocadas = sum(pecas_leves.trocar_uma(bpy.data.libraries[nome], completa) for nome in sorted(nomes))
@@ -990,7 +1069,8 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     elif carregando or _M.progresso < 1:
         layout.progress(factor=_M.progresso, type="BAR", text=f"{PLACA.painel.carregando} {round(_M.progresso * 100)}%")
     motivos = [p.motivo for p in _M.pecas.values()]
-    placa, reduzidas, ocultas = motivos.count("placa"), motivos.count("reduzida"), motivos.count("oculta")
+    placa = motivos.count("placa") + motivos.count("efeito_na_placa")
+    reduzidas, ocultas = motivos.count("reduzida"), motivos.count("oculta")
     contagens = layout.column(align=True)
     for texto, quantas in ((PLACA.painel.contagem_placa, placa), (PLACA.painel.contagem_reduzidas, reduzidas),
                            (PLACA.painel.contagem_gn, len(motivos) - placa - reduzidas - ocultas),

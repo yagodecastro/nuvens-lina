@@ -74,6 +74,11 @@ class PelaDistancia:
 
 
 @dataclass(frozen=True)
+class EfeitoAvaliado:
+    repouso_s: float            # segundos sem o Blender refazer a geometria da peça com efeito para o resultado ir à placa
+
+
+@dataclass(frozen=True)
 class Placa:
     nome_do_grupo: str
     atributo_da_cor: str
@@ -103,6 +108,7 @@ class Placa:
     contorno: Contorno
     selo: Selo
     painel: Painel
+    efeito_avaliado: EfeitoAvaliado
     motivos: dict[str, str]
 
 
@@ -147,6 +153,7 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"]),
                str(e["desligando"]), str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_reduzidas"]), str(e["contagem_ocultas"]),
                str(e["erro_da_carga"])),
+        EfeitoAvaliado(float(p["efeito_avaliado"]["repouso_s"])),
         {str(k): str(v) for k, v in p["motivos"].items()})
     if resultado.luzes_maximas < 1 or resultado.planos_maximos < 1 or resultado.ubos_em_anel < 1:
         raise ValueError("modo_leve.placa: luzes_maximas, planos_maximos e ubos_em_anel precisam ser pelo menos 1")
@@ -162,6 +169,8 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     degraus = pd.degraus_da_reducao
     if not degraus or degraus[-1] != 1 or degraus[0] <= 0 or any(a >= b for a, b in pairwise(degraus)):
         raise ValueError(f"modo_leve.placa.pela_distancia.degraus_da_reducao: partes crescentes, acima de 0, a última 1; veio {degraus}")
+    if resultado.efeito_avaliado.repouso_s <= 0:
+        raise ValueError("modo_leve.placa.efeito_avaliado: o repouso precisa ser positivo, ou a peça seria lida a cada quadro")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
         raise ValueError("modo_leve.placa: o ponto mínimo na tela precisa ser positivo e não passar do máximo")
     return resultado
