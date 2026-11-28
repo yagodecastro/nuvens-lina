@@ -97,6 +97,7 @@ class Peca:
     fracao: float = 1.0             # o Pontos no render (%) da peça antiga; 1 na nativa
     parte_da_reducao: float = 1.0   # o degrau da redução que a peça com efeito pediu por último
     leitura: Leitura = field(default_factory=Leitura)   # o resultado dos efeitos que foi à placa (`leitura_do_efeito.py`)
+    avaliacao: tuple[float, ...] = ()   # o tempo de cada modificador do Geometry Nodes na última avaliação (`_avaliacao_da_peca`)
 
 
 @dataclass
@@ -395,6 +396,14 @@ def _parte_da_reducao(peca: Peca, olhos: list[np.ndarray]) -> float:
     return campo_de_visao.degrau_acima(parte, pd.degraus_da_reducao)
 
 
+def _avaliacao_da_peca(objeto: bpy.types.Object) -> tuple[float, ...]:
+    """O tempo que cada modificador do Geometry Nodes da peça gastou na última avaliação, lido na peça avaliada. Muda quando o
+    Blender a refaz, seja um valor arrastado, uma animação ou outro modificador: o aviso do depsgraph não vem quando é a
+    animação que muda o valor, e a leitura que a placa tem ficaria velha sem ninguém saber."""
+    avaliado = objeto.evaluated_get(bpy.context.view_layer.depsgraph)
+    return tuple(m.execution_time for m in avaliado.modifiers if m.type == "NODES")
+
+
 def _pode_ir_pela_placa(peca: Peca) -> bool:
     """A peça com efeito cujo resultado pode ir à placa: nativa, liberada ou local, e não selecionada (a selecionada fica no
     Geometry Nodes inteiro, para o artista ver o efeito)."""
@@ -429,6 +438,7 @@ def _ler_o_efeito(peca: Peca) -> None:
             if reduzida:
                 reducao.por(objeto, peca.parte_da_reducao)
         bpy.context.evaluated_depsgraph_get()   # a redução que voltou já avaliada: a contagem de agora é a da leitura
+        peca.avaliacao = _avaliacao_da_peca(objeto)
         peca.leitura.marcar_lida()
     finally:
         _M.ocupado = False
@@ -498,6 +508,10 @@ def _passo() -> None:
             peca.aplicado = peca.marca is not None and _parece_aplicado(peca)
         peca.objeto = objeto
         _M.em_curso = nome
+        avaliacao = _avaliacao_da_peca(objeto)
+        if avaliacao != peca.avaliacao:
+            peca.avaliacao = avaliacao
+            peca.leitura.refeita(time.monotonic())
         _decidir(peca, modificador, escondidas, olhos)
         if peca.motivo not in COM_REDUCAO and peca.modo == "override":
             reducao.tirar(objeto)
