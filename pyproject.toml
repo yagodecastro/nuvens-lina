@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nuvens-lina"
-version = "2.2.0"
+version = "2.3.0"
 description = "Complemento Nuvens do LInA (dados, niveis, geracao leve e pontos da peca)"
 requires-python = ">=3.11"
 
