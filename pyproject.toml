@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nuvens-lina"
+version = "2.2.0"
+description = "Complemento Nuvens do LInA (dados, niveis, geracao leve e pontos da peca)"
+requires-python = ">=3.11"
+
+[tool.setuptools]
+packages = ["nuvens_do_lina"]
+package-dir = { "nuvens_do_lina" = "." }
+include-package-data = true
+
+[tool.setuptools.package-data]
+nuvens_do_lina = ["*.json"]
