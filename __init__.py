@@ -14,26 +14,29 @@ register e unregister:
 
 Uma parte nova (por exemplo a trava das tomadas no Gitea) entra como outro módulo nesta lista.
 """
-from . import (
-    leve,
-    leves_locais,
-    modo_leve,
-    no_visor,
-    opcoes,
-    pecas_leves,
-    selecao_na_placa,
-)
-
-PARTES = (leve, leves_locais, pecas_leves, modo_leve, selecao_na_placa, no_visor)
+def _partes() -> tuple[object, ...]:
+    from . import (
+        leve,
+        leves_locais,
+        modo_leve,
+        no_visor,
+        pecas_leves,
+        selecao_na_placa,
+    )
+    return (leve, leves_locais, pecas_leves, modo_leve, selecao_na_placa, no_visor)
 
 
 def register() -> None:
-    for parte in PARTES:
+    from . import modo_leve, opcoes
+
+    for parte in _partes():
         parte.register()
     opcoes.registrar(modo_leve.definicoes(None, None))
 
 
 def unregister() -> None:
+    from . import opcoes
+
     opcoes.desregistrar()
-    for parte in reversed(PARTES):
+    for parte in reversed(_partes()):
         parte.unregister()

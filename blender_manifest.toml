@@ -25,4 +25,7 @@ paths_exclude_pattern = [
   "/.gitignore",
   "/.pytest_cache/",
   "/.ruff_cache/",
+  "/pyproject.toml",
+  "/build/",
+  "/*.egg-info/",
 ]
