@@ -64,6 +64,40 @@ def degrau_acima(parte: float, degraus: tuple[float, ...]) -> float:
     return next((d for d in degraus if d >= parte), degraus[-1])
 
 
+def degrau_abaixo(parte: float, degraus: tuple[float, ...]) -> float:
+    """O maior degrau que não passa da parte (o primeiro, se ela ficar abaixo de todos)."""
+    abaixo = [d for d in degraus if d <= parte]
+    return abaixo[-1] if abaixo else degraus[0]
+
+
+def parte_da_reducao(parte_pedida: float, fator_do_teto: float, degraus: tuple[float, ...]) -> float:
+    """O degrau da redução de uma peça com efeito. Sem o teto de pontos apertar (fator 1), o degrau acima da parte pedida: a
+    peça não fica mais rala do que a Densidade pede. Com o teto apertando, o degrau abaixo da parte que o teto deixa, para a
+    soma não passar dele (`teto.fator`)."""
+    if fator_do_teto >= 1:
+        return degrau_acima(parte_pedida, degraus)
+    return degrau_abaixo(parte_pedida * fator_do_teto, degraus)
+
+
+def distancias_ate_as_caixas(olhos: np.ndarray, minimos: np.ndarray, maximos: np.ndarray) -> np.ndarray:
+    """A distância do olho mais perto até cada caixa alinhada aos eixos (no mundo), de uma vez: olhos (o, 3), caixas (c, 3).
+    Zero com algum olho dentro. Devolve (c,)."""
+    olhos = np.asarray(olhos, np.float64)[:, None, :]
+    fora = np.maximum(np.maximum(minimos[None] - olhos, olhos - maximos[None]), 0.0)
+    return np.linalg.norm(fora, axis=2).min(axis=0)
+
+
+def caixas_no_mundo(minimos: np.ndarray, maximos: np.ndarray, modelos: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """As caixas alinhadas aos eixos, no mundo, que contêm as caixas das peças (coordenadas delas) pelas matrizes dos objetos:
+    minimos e maximos (c, 3), modelos (c, 4, 4). Devolve (minimos, maximos) no mundo."""
+    lo, hi = np.asarray(minimos, np.float64), np.asarray(maximos, np.float64)
+    escolha = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], bool)   # (8, 3): de que lado vem cada eixo
+    cantos = np.where(escolha[None], hi[:, None, :], lo[:, None, :])   # (c, 8, 3)
+    modelos = np.asarray(modelos, np.float64)
+    mundo = np.einsum("cij,ckj->cki", modelos[:, :3, :3], cantos) + modelos[:, None, :3, 3]
+    return mundo.min(axis=1), mundo.max(axis=1)
+
+
 def distancia_ate_a_caixa(olho: np.ndarray, cantos: np.ndarray) -> float:
     """A distância do olho até a caixa alinhada aos eixos que contém os cantos (no mundo); zero com o olho dentro."""
     lo, hi = cantos.min(0), cantos.max(0)

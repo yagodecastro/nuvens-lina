@@ -17,7 +17,8 @@ já usado no mesmo quadro estragaria os pedidos anteriores. Cada ponto é um dis
 céu (luz difusa, sem sombra nem névoa: é uma prévia). Os efeitos entram pelo contrato de `efeitos_na_placa`.
 
 Peça fora do campo de visão não é desenhada. Na peça antiga, a parte pela distância é multiplicada pela que o `Pontos no
-render (%)` do modificador pede; a nativa não tem esse controle. O raio do ponto vem do *Tamanho do ponto (cm)* do
+render (%)` do modificador pede; a nativa não tem esse controle. As duas são multiplicadas também pelo fator do *Teto de pontos
+na janela* (`definir_o_fator`). O raio do ponto vem do *Tamanho do ponto (cm)* do
 modificador, na antiga, e da mediana do atributo de raio (`atributo_do_raio`), na nativa (`raio_da_peca`).
 """
 import time
@@ -30,7 +31,7 @@ import gpu
 import numpy as np
 from mathutils import Matrix, Vector
 
-from . import campo_de_visao, efeitos_na_placa, placa_dados, pontos_da_peca
+from . import campo_de_visao, efeitos_na_placa, placa_dados, pontos_da_peca, teto
 
 PLACA = placa_dados.placa()
 
@@ -41,6 +42,7 @@ PROPRIEDADE_DA_LUZ = "modo_leve_com_luz"
 PROPRIEDADE_DA_CHEIA = "modo_leve_cheia_ate_m"
 PROPRIEDADE_DA_PARTE_MINIMA = "modo_leve_parte_minima"
 PROPRIEDADE_DA_PARTE_PERTO = "modo_leve_parte_perto"
+PROPRIEDADE_DO_TETO = "modo_leve_teto_de_pontos"
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ class _Estado:
     mascara: gpu.types.GPUOffScreen | None = None       # a silhueta das peças selecionadas, do tamanho da região
     sombreador_do_contorno: gpu.types.GPUShader | None = None
     quadro_do_contorno: gpu.types.GPUBatch | None = None
+    fator_do_teto: float = 1.0      # a parte que o teto de pontos deixa a cada peça (`definir_o_fator`)
 
 
 _E = _Estado()
@@ -353,12 +356,14 @@ def liberar_tudo() -> None:
     _E.mascara = None
     _E.sombreador_do_contorno = None
     _E.quadro_do_contorno = None
+    _E.fator_do_teto = 1.0
 
 
 def preparar(nome: str, objeto: bpy.types.Object, grafo: bpy.types.Depsgraph | None = None) -> None:
     """Lê a posição e a cor da peça (e o raio, na nativa; precisa da linha principal) e a põe em ordem de sorte num processo
     de fundo; o resultado chega por `recolher`. Com o `grafo`, lê o resultado dos modificadores (a nuvem avaliada, só na
-    nativa) em vez da malha crua: é como a peça com efeito, parada, vai à placa."""
+    nativa) em vez da malha crua: é como a peça com efeito, parada, vai à placa. A peça sem o atributo da cor sai toda com a
+    cor do material (`pontos_da_peca.cor_pelo_material`)."""
     geometria = None if grafo is None else objeto.evaluated_get(grafo).evaluated_geometry()   # segura a nuvem avaliada até o fim da leitura
     nuvem = objeto.data if geometria is None else geometria.pointcloud
     if nuvem is None:
@@ -366,7 +371,10 @@ def preparar(nome: str, objeto: bpy.types.Object, grafo: bpy.types.Depsgraph | N
     if pontos_da_peca.quantos(nuvem) == 0:
         raise ValueError(f"{nome}: a peça não tem pontos")
     posicao = pontos_da_peca.posicoes(nuvem)
-    cor = pontos_da_peca.cores(nuvem, cor_em_srgb=True)
+    if pontos_da_peca.tem_cor(nuvem):
+        cor = pontos_da_peca.cores(nuvem, cor_em_srgb=True)
+    else:
+        cor = np.broadcast_to(pontos_da_peca.cor_pelo_material(objeto), (len(posicao), 4))
     raio = pontos_da_peca.raios(nuvem) if pontos_da_peca.e_nativa(objeto) else None
     lida = _Lida(_chave(objeto), posicao, cor, (PLACA.semente + zlib.crc32(nome.encode())) & 0xFFFFFFFF,
                  raio)
@@ -460,6 +468,27 @@ def raio_da_peca(nome: str) -> float | None:
     """O raio do ponto da peça nativa preparada, a mediana do atributo de raio; None na antiga ou ainda não preparada."""
     c = _E.carregadas.get(nome)
     return None if c is None else c.raio_m
+
+
+def total_da_peca(nome: str) -> int | None:
+    """Os pontos da peça preparada (o resultado dos efeitos, na que foi lida com eles); None se não foi preparada."""
+    c = _E.carregadas.get(nome)
+    return None if c is None else c.total
+
+
+def definir_o_fator(fator: float) -> None:
+    """A parte que o teto de pontos deixa a cada peça na placa (`teto.fator`), aplicada sobre a da distância e o Pontos no
+    render: o modo_leve a refaz quando o olho, as peças ou o teto mudam."""
+    _E.fator_do_teto = fator
+
+
+def fator_do_teto() -> float:
+    return _E.fator_do_teto
+
+
+def teto_em_pontos() -> float:
+    """O Teto de pontos na janela do painel, em pontos."""
+    return float(getattr(bpy.context.window_manager, PROPRIEDADE_DO_TETO)) * teto.PONTOS_POR_MILHAO
 
 
 def caixa_carregada(nome: str) -> tuple[np.ndarray, np.ndarray] | None:
@@ -584,7 +613,7 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     olho = np.asarray(vista.matriz_da_vista.inverted().translation, np.float64)
     cheia, minima, perto = pela_distancia()
     agora = time.monotonic()
-    a_desenhar: list[tuple[int, Entrada, Carregada, Matrix, int]] = []
+    a_desenhar: list[tuple[int, Entrada, Carregada, Matrix, int, float]] = []
     for numero, (entrada, c) in enumerate(pecas, start=1):
         if entrada.so_na_selecao and not selecao and not silhueta:
             continue
@@ -594,11 +623,12 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
         cantos = campo_de_visao.cantos_da_caixa(c.minimo, c.maximo, np.asarray(modelo))
         if campo_de_visao.caixa_fora(planos, cantos):
             continue
+        fracao = entrada.fracao * _E.fator_do_teto
         parte = campo_de_visao.parte_pela_distancia(campo_de_visao.distancia_ate_a_caixa(olho, cantos), cheia,
-                                                    minima, perto) * entrada.fracao
+                                                    minima, perto) * fracao
         quantos = min(campo_de_visao.pontos_ate(c.acumulado, parte), c.enviados)
         c.usada_em = agora
-        a_desenhar.append((numero, entrada, c, modelo, max(quantos, 1)))
+        a_desenhar.append((numero, entrada, c, modelo, max(quantos, 1), fracao))
     if not a_desenhar:
         return
     luzes, ambiente = _luz_e_ceu(vista.matriz_da_vista) if com_luz else ([], np.zeros(3))
@@ -610,10 +640,10 @@ def _desenhar(vista: Vista, selecao: bool, silhueta: bool = False) -> None:
     gpu.state.program_point_size_set(True)
     try:
         _E.shader.bind()
-        for numero, entrada, c, modelo, quantos in a_desenhar:
+        for numero, entrada, c, modelo, quantos, fracao in a_desenhar:
             raio = entrada.raio_m * escala_do_ponto * campo_de_visao.escala_da_matriz(np.asarray(modelo))
             parametros = _parametros(vista, modelo, c, raio, selecao, numero, luzes, ambiente, com_luz,
-                                     entrada.fracao, silhueta)
+                                     fracao, silhueta)
             _E.shader.uniform_block("parametros", _ubo_do_anel("parametros", parametros))
             _E.shader.uniform_block("efeitos", _ubo_do_anel("efeitos", _valores_dos_efeitos(entrada.objeto)))
             _E.proximo_do_anel += 1
