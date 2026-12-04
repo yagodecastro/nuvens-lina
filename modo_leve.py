@@ -44,6 +44,8 @@ Um erro na classificação ou na carga (`reclassificar` e o timer `_carregar_uma
 timer: se é de uma peça, ela fica no Geometry Nodes com o erro como motivo até o Modo leve ser religado; senão, o painel o
 mostra numa linha própria.
 """
+import math
+import textwrap
 import time
 import traceback
 from collections.abc import Callable
@@ -60,6 +62,7 @@ from . import (
     desenho_na_placa,
     leve,
     leves_locais,
+    liberacao,
     marca_do_modo_leve,
     no_visor,
     opcoes,
@@ -67,6 +70,7 @@ from . import (
     pontos_da_peca,
     reducao,
     selecao_na_placa,
+    teto,
 )
 from .desenho_na_placa import Entrada
 from .leitura_do_efeito import Leitura
@@ -76,7 +80,9 @@ from .opcoes import Propriedade
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
 CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
-             desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO)
+             desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO,
+             desenho_na_placa.PROPRIEDADE_DO_TETO)
+DEGRAUS = PLACA.pela_distancia.degraus_da_reducao
 RAIO_EM_M_POR_CM_DE_DIAMETRO = 1 / 200   # o Tamanho do ponto (cm) da peça antiga é o diâmetro
 
 
@@ -98,6 +104,11 @@ class Peca:
     parte_da_reducao: float = 1.0   # o degrau da redução que a peça com efeito pediu por último
     leitura: Leitura = field(default_factory=Leitura)   # o resultado dos efeitos que foi à placa (`leitura_do_efeito.py`)
     avaliacao: tuple[float, ...] = ()   # o tempo de cada modificador do Geometry Nodes na última avaliação (`_avaliacao_da_peca`)
+    entrada: int = 0                # os pontos da peça antes dos modificadores (vértices ou pontos)
+    multiplicador: float | None = 1.0   # pontos que saem dos modificadores por ponto de entrada; None até a primeira medida
+    so_nuvem: bool | None = None    # o resultado dos modificadores é uma nuvem de pontos só (o que a placa sabe ler); None sem medida
+    medida_em: int = -1             # a `leitura.versao` da última medida (`_medir_as_pecas`)
+    parte_alvo: float = 1.0         # a parte que a Densidade pede para o olho mais perto, antes do teto (`_atualizar_o_teto`)
 
 
 @dataclass
@@ -106,6 +117,7 @@ class _Estado:
     pecas: dict[str, Peca] = None   # type: ignore[assignment]
     ocupado: bool = False
     salvando: bool = False          # entre o save_pre e o save_post: a classificação não aplica nada (ver `_antes_de_salvar`)
+    miniatura: str | None = None    # o File Preview Type do artista, guardado durante o salvamento com peças reduzidas
     com_handlers: bool = False
     desligando: bool = False        # o botão foi desligado e as peças voltam ao Geometry Nodes uma por vez
     progresso: float = 1.0          # a parte dos pontos que a vista pede e já está na placa (ver `_medir_o_progresso`)
@@ -114,13 +126,24 @@ class _Estado:
     em_curso: str | None = None     # a peça que a classificação ou a carga está tratando, para o erro ir a ela
     erros: dict[str, str] = None    # type: ignore[assignment]  # peça -> erro da classificação ou da carga
     erro_geral: str = ""            # o último erro que não é de uma peça
-    refazer: bool = False           # um erro tirou uma peça: a próxima volta do timer classifica de novo
+    refazer: bool = False           # um erro, uma medida ou um controle mudou algo: a próxima volta do timer refaz o teto e classifica
+    fator: float = 1.0              # a parte que o teto de pontos deixa a cada peça redutível (`teto.fator`)
+    pedidos: float = 0.0            # a soma dos pontos que as peças pedem, antes do teto
+    olhos_do_teto: tuple[tuple[float, ...], ...] = ()   # os olhos da última conta do teto
+    sem_liberacao: set[str] = None  # type: ignore[assignment]   # os objetos que não deu para liberar: não se tenta de novo até religar
+    avisos: list[str] = None  # type: ignore[assignment]         # os avisos desta vez ligado (liberações e falhas), que o painel mostra
 
 
-_M = _Estado(pecas={}, erros={})
+_M = _Estado(pecas={}, erros={}, sem_liberacao=set(), avisos=[])
 # Os motivos de uma peça com efeito que pode ter o modificador de redução: reduzida no Geometry Nodes, ou na placa (onde a redução
 # fica como estava, para a geometria dela não ser refeita; ver `_decidir_com_efeito`).
-COM_REDUCAO = ("reduzida", "efeito_na_placa")
+COM_REDUCAO = ("reduzida", "efeito_na_placa", "medindo", "selecionada_no_teto")
+# Os motivos da peça que fica no Geometry Nodes inteira e que o Modo leve não reduz: conta inteira e fixa no teto.
+FIXOS = ("efeito_vinculada", "editando", "mexida", "erro", "modificador_desligado", "sem_tamanho", "sem_espaco", "selecionada")
+# Os motivos da peça cujo resultado dos modificadores é medido (`_medir_as_pecas`): as que o Geometry Nodes desenha com efeito.
+MEDIDAS = ("medindo", "reduzida", "efeito", "efeito_selecionada", "selecionada_no_teto", "efeito_vinculada")
+# Os motivos da peça com efeito cujo degrau de redução segue a Densidade e o teto (`_degrau_mudou`).
+COM_DEGRAU = ("reduzida", "efeito", "efeito_selecionada", "selecionada_no_teto")
 # O "Outline Selected" de cada 3D View, como o artista o deixou, enquanto o complemento o desliga (ver `_contorno_do_blender`).
 _contorno_guardado: dict[int, bool] = {}
 _identificadores: dict[str, dict[str, str]] = {}   # grupo de nós -> nome da entrada -> identificador no modificador
@@ -317,7 +340,7 @@ def _modo_de_edicao(objeto: bpy.types.Object) -> str:
     return "override"
 
 
-def _decidir(peca: Peca, modificador: bpy.types.Modifier | None, escondidas: set[str], olhos: list[np.ndarray]) -> None:
+def _decidir(peca: Peca, modificador: bpy.types.Modifier | None, escondidas: set[str]) -> None:
     objeto = peca.objeto
 
     def fica_no_gn(motivo: str, detalhe: str = "") -> None:
@@ -356,7 +379,7 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier | None, escondidas: set
     if peca.aplicado and efeitos and peca.motivo != "efeito_na_placa":
         _devolver(peca)   # um efeito foi ligado com a peça na placa: ela volta e é decidida de novo
     if efeitos:
-        _decidir_com_efeito(peca, modificador, efeitos, olhos)
+        _decidir_com_efeito(peca, modificador, efeitos)
         return
     if modificador is None:
         raio = desenho_na_placa.raio_da_peca(peca.nome)   # a nativa: conhecido depois de preparada
@@ -382,33 +405,120 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier | None, escondidas: set
     fica_no_gn("carregando")
 
 
-def _parte_da_reducao(peca: Peca, olhos: list[np.ndarray]) -> float:
-    """O degrau da redução da peça com efeito: a parte que a Densidade pede para o olho mais perto da caixa dos pontos
-    da peça (sem o efeito, que mudaria a caixa a cada quadro), adiantada como em `_pontos_pedidos`, subida ao degrau seguinte
-    de `degraus_da_reducao`. Sem olho, a de perto."""
+def _parte_da_reducao(peca: Peca) -> float:
+    """O degrau da redução da peça com efeito: a parte que a Densidade pede para o olho mais perto (`parte_alvo`; a peça
+    selecionada pede todos os pontos), com o fator do teto de pontos (`campo_de_visao.parte_da_reducao`)."""
+    alvo = 1.0 if peca.objeto.select_get() else peca.parte_alvo
+    return campo_de_visao.parte_da_reducao(alvo, _M.fator, DEGRAUS)
+
+
+# ---- o teto de pontos na janela ----
+
+def _vai_pela_placa(peca: Peca) -> bool:
+    return peca.destino == "placa" or peca.motivo == "carregando"
+
+
+def _e_fixa(peca: Peca) -> bool:
+    return peca.motivo in FIXOS or peca.nome in _M.erros
+
+
+def _pedido(peca: Peca) -> teto.Pedido | None:
+    """Os pontos que a peça pede ao teto (`teto.Pedido`); None enquanto o multiplicador dela não foi medido."""
+    if peca.multiplicador is None:
+        return None
+    if _e_fixa(peca):
+        return teto.Pedido(peca.entrada * peca.multiplicador, fixo=True)
+    if _vai_pela_placa(peca):
+        total = desenho_na_placa.total_da_peca(peca.nome)
+        return teto.Pedido(peca.parte_alvo * peca.fracao * (peca.entrada if total is None else total), fixo=False)
+    alvo = 1.0 if peca.objeto.select_get() else peca.parte_alvo
+    return teto.Pedido(alvo * peca.entrada * peca.multiplicador, fixo=False)
+
+
+def _caixa_da_peca(peca: Peca) -> tuple[np.ndarray, np.ndarray]:
+    """A caixa dos pontos da peça, nas coordenadas dela: a da peça preparada para a placa ou, sem ela, a dos pontos de entrada."""
+    carregada = desenho_na_placa.caixa_carregada(peca.nome)
+    return carregada if carregada is not None else reducao.caixa(peca.nome, peca.objeto)
+
+
+def _atualizar_o_teto(olhos: list[np.ndarray]) -> None:
+    """Refaz a parte que a Densidade pede para cada peça visível (a do olho mais perto da caixa dela, adiantada como em
+    `_pontos_pedidos`) e o fator do teto de pontos (`teto.fator`), que vai também ao desenho pela placa. A peça fixa não
+    precisa da distância."""
     pd = PLACA.pela_distancia
-    perto = 0.0
-    if olhos:
-        minimo, maximo = reducao.caixa(peca.nome, peca.objeto)
-        cantos = campo_de_visao.cantos_da_caixa(minimo, maximo, np.asarray(peca.objeto.matrix_world, np.float64))
-        perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos) * pd.antecipacao
-    parte = campo_de_visao.parte_pela_distancia(perto, *desenho_na_placa.pela_distancia())
-    return campo_de_visao.degrau_acima(parte, pd.degraus_da_reducao)
+    cheia, minima, perto = desenho_na_placa.pela_distancia()
+    pecas = [p for p in _M.pecas.values() if p.visivel]
+    com_distancia = [p for p in pecas if not _e_fixa(p)]
+    distancias = np.zeros(len(com_distancia))
+    if olhos and com_distancia:
+        minimos, maximos = [], []
+        for peca in com_distancia:
+            _M.em_curso = peca.nome
+            minimo, maximo = _caixa_da_peca(peca)
+            minimos.append(minimo)
+            maximos.append(maximo)
+        _M.em_curso = None
+        modelos = np.array([np.asarray(p.objeto.matrix_world, np.float64) for p in com_distancia])
+        lo, hi = campo_de_visao.caixas_no_mundo(np.array(minimos), np.array(maximos), modelos)
+        distancias = campo_de_visao.distancias_ate_as_caixas(np.array(olhos), lo, hi) * pd.antecipacao
+    for peca, distancia in zip(com_distancia, distancias, strict=True):
+        peca.parte_alvo = campo_de_visao.parte_pela_distancia(float(distancia), cheia, minima, perto)
+    pedidos = [p for p in (_pedido(peca) for peca in pecas) if p is not None]
+    _M.pedidos = sum(p.pontos for p in pedidos)
+    _M.fator = teto.fator(pedidos, desenho_na_placa.teto_em_pontos())
+    _M.olhos_do_teto = tuple(tuple(float(x) for x in o) for o in olhos)
+    desenho_na_placa.definir_o_fator(_M.fator)
+
+
+def _olhos_mudaram(olhos: list[np.ndarray]) -> bool:
+    return tuple(tuple(float(x) for x in o) for o in olhos) != _M.olhos_do_teto
+
+
+def _medir_as_pecas() -> bool:
+    """Conta os pontos que os modificadores entregam em cada peça com efeito que o Blender refez desde a última medida
+    (`pontos_da_peca.pontos_avaliados`) e tira o multiplicador dela, com a parte que a redução entregava. Diz se algum
+    multiplicador mudou, para o teto ser refeito. Lê a avaliação que a janela já fez; o que ainda não foi avaliado é avaliado
+    aqui, com a redução no lugar."""
+    if not any(p.visivel and p.motivo in MEDIDAS and p.medida_em != p.leitura.versao for p in _M.pecas.values()):
+        return False
+    mudou = False
+    _M.ocupado = True
+    try:
+        grafo = bpy.context.evaluated_depsgraph_get()   # os avisos de geometria refeita entram na contagem antes da medida
+        for peca in [p for p in _M.pecas.values() if p.visivel and p.motivo in MEDIDAS and p.medida_em != p.leitura.versao]:
+            _M.em_curso = peca.nome
+            geometria = peca.objeto.evaluated_get(grafo).evaluated_geometry()
+            saida = pontos_da_peca.pontos_avaliados(geometria, grafo)
+            multiplicador = teto.multiplicador(saida, peca.entrada, reducao.parte(peca.objeto))
+            if peca.multiplicador is None or not math.isclose(multiplicador, peca.multiplicador):
+                mudou = True
+            peca.multiplicador = multiplicador
+            peca.so_nuvem = pontos_da_peca.so_nuvem(geometria)
+            peca.medida_em = peca.leitura.versao
+    finally:
+        _M.ocupado = False
+        _M.em_curso = None
+    return mudou
 
 
 def _avaliacao_da_peca(objeto: bpy.types.Object) -> tuple[float, ...]:
     """O tempo que cada modificador do Geometry Nodes da peça gastou na última avaliação, lido na peça avaliada. Muda quando o
     Blender a refaz, seja um valor arrastado, uma animação ou outro modificador: o aviso do depsgraph não vem quando é a
     animação que muda o valor, e a leitura que a placa tem ficaria velha sem ninguém saber."""
-    avaliado = objeto.evaluated_get(bpy.context.view_layer.depsgraph)
+    grafo = bpy.context.view_layer.depsgraph
+    if grafo is None:   # ao abrir o arquivo, antes da primeira avaliação: a peça ainda não tem tempos
+        return ()
+    avaliado = objeto.evaluated_get(grafo)
     return tuple(m.execution_time for m in avaliado.modifiers if m.type == "NODES")
 
 
 def _pode_ir_pela_placa(peca: Peca) -> bool:
     """A peça com efeito cujo resultado pode ir à placa: nativa, liberada ou local, e não selecionada (a selecionada fica no
-    Geometry Nodes inteiro, para o artista ver o efeito)."""
+    Geometry Nodes inteiro, para o artista ver o efeito), com o resultado medido como uma nuvem de pontos só e cabendo inteiro
+    no teto de pontos (a leitura avalia a peça inteira, sem a redução)."""
     objeto = peca.objeto
-    return peca.modo == "override" and pontos_da_peca.e_nativa(objeto) and not objeto.select_get()
+    return (peca.modo == "override" and pontos_da_peca.e_nativa(objeto) and not objeto.select_get() and peca.so_nuvem is True
+            and peca.multiplicador is not None and peca.entrada * peca.multiplicador <= desenho_na_placa.teto_em_pontos())
 
 
 def _precisa_ler_o_efeito(peca: Peca) -> bool:
@@ -444,10 +554,11 @@ def _ler_o_efeito(peca: Peca) -> None:
         _M.ocupado = False
 
 
-def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier | None, efeitos: tuple[str, ...],
-                        olhos: list[np.ndarray]) -> None:
-    """A peça com efeito: reduzida, se ela é editável, não está selecionada e o degrau dela tira algum ponto; senão, inteira.
-    A redução sai depois da classificação (`_passo`), de toda peça que não ficou `reduzida`."""
+def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier | None, efeitos: tuple[str, ...]) -> None:
+    """A peça com efeito: reduzida, se ela é editável e o degrau dela tira algum ponto; senão, inteira. O objeto que gera
+    pontos e ainda não foi medido fica no menor degrau até a primeira medida, porque inteiro ele pode não caber na memória. A
+    selecionada pede todos os pontos e fica inteira se o teto deixar. A redução sai depois da classificação (`_passo`), de
+    toda peça que não ficou com um motivo de `COM_REDUCAO`."""
     objeto = peca.objeto
 
     def fica_no_gn(motivo: str, detalhe: str = efeitos[0]) -> None:
@@ -469,16 +580,20 @@ def _decidir_com_efeito(peca: Peca, modificador: bpy.types.Modifier | None, efei
             # O efeito mudou depois da leitura (ou ela nunca foi feita): o Geometry Nodes desenha até o efeito parar.
             _devolver(peca)
             desenho_na_placa.liberar(peca.nome)
-    fracao = peca.parte_da_reducao = _parte_da_reducao(peca, olhos)
-    if fracao >= 1:
-        fica_no_gn("efeito")
+    if peca.multiplicador is None:
+        peca.parte_da_reducao = DEGRAUS[0]
+        _devolver(peca)
+        reducao.por(objeto, DEGRAUS[0])
+        peca.destino, peca.motivo, peca.detalhe = "gn", "medindo", efeitos[0]
         return
-    if objeto.select_get():
-        fica_no_gn("efeito_selecionada")
+    selecionada = objeto.select_get()
+    fracao = peca.parte_da_reducao = _parte_da_reducao(peca)
+    if fracao >= 1:
+        fica_no_gn("efeito_selecionada" if selecionada else "efeito")
         return
     _devolver(peca)
     reducao.por(objeto, fracao)
-    peca.destino, peca.motivo, peca.detalhe = "gn", "reduzida", efeitos[0]
+    peca.destino, peca.motivo, peca.detalhe = "gn", "selecionada_no_teto" if selecionada else "reduzida", efeitos[0]
 
 
 def _passo() -> None:
@@ -486,19 +601,21 @@ def _passo() -> None:
     selecao_na_placa.conferir_devolvidas()
     escondidas = _colecoes_escondidas(camada)
     olhos = _olhos()
-    vistos: set[str] = set()
+    vistos: dict[str, bpy.types.Modifier | None] = {}
     guardadas = _marcas(camada)
     luzes: list[bpy.types.Object] = []
+    presentes: set[str] = set()
     for objeto in camada.objects:
         if objeto.type == "LIGHT":
             if objeto.visible_get():
                 luzes.append(objeto)
             continue
+        presentes.add(objeto.name_full)
         if not pontos_da_peca.e_peca(objeto):
             continue
         modificador = pontos_da_peca.modificador_dos_pontos(objeto)
         nome = objeto.name_full
-        vistos.add(nome)
+        vistos[nome] = modificador
         peca = _M.pecas.get(nome)
         if peca is None:
             peca = _M.pecas[nome] = Peca(nome, objeto, _modo_de_edicao(objeto))
@@ -506,13 +623,23 @@ def _passo() -> None:
             # tem a marca na camada: o Modo leve a retoma, senão ela ficaria oculta.
             peca.marca = guardadas.get(nome)
             peca.aplicado = peca.marca is not None and _parece_aplicado(peca)
+            # O objeto que gera pontos multiplica os de entrada por um número que só a avaliação diz.
+            peca.multiplicador = None if pontos_da_peca.gera_pontos(objeto, sem=modificador) else 1.0
         peca.objeto = objeto
+        peca.entrada = pontos_da_peca.quantos(objeto.data)
+    _atualizar_o_teto(olhos)
+    for nome, modificador in vistos.items():
+        peca = _M.pecas[nome]
+        objeto = peca.objeto
         _M.em_curso = nome
         avaliacao = _avaliacao_da_peca(objeto)
         if avaliacao != peca.avaliacao:
             peca.avaliacao = avaliacao
             peca.leitura.refeita(time.monotonic())
-        _decidir(peca, modificador, escondidas, olhos)
+        visivel = peca.visivel
+        _decidir(peca, modificador, escondidas)
+        if peca.visivel != visivel:
+            _M.refazer = True   # o teto muda com o que aparece
         if peca.motivo not in COM_REDUCAO and peca.modo == "override":
             reducao.tirar(objeto)
     _M.em_curso = None
@@ -524,6 +651,13 @@ def _passo() -> None:
         except ReferenceError:
             desenho_na_placa.liberar(nome)
             del _M.pecas[nome]
+            continue
+        if nome in presentes:
+            # Ainda na camada, mas deixou de ser peça (o artista desligou o Geometry Nodes que gera os pontos): sai do cuidado
+            # do Modo leve, com a redução.
+            _largar(peca)
+            del _M.pecas[nome]
+            _M.refazer = True
             continue
         if not em_cena:
             # Saiu de todas as cenas: a vinculada que o artista liberou (Library Override), trocada pela liberada. Deixa a
@@ -538,6 +672,60 @@ def _passo() -> None:
     entradas += [Entrada(p.nome, p.objeto, p.raio_m, p.fracao, True, so_na_selecao=True) for p in _M.pecas.values()
                  if p.motivo == "selecionada" and desenho_na_placa.carregada(p.nome, p.objeto)]
     desenho_na_placa.definir_a_cena(entradas, luzes, desenho_na_placa.ambiente_da_cena(bpy.context.scene))
+
+
+def _liberar_as_vinculadas(camada: bpy.types.ViewLayer) -> None:
+    """Libera (Library Override) os objetos só vinculados que geram pontos, que ficariam inteiros, para receberem a redução
+    (`liberacao.py`), e avisa o artista. Roda ao ligar, ao abrir o arquivo e no timer, nunca durante a avaliação do Blender.
+    O que não deu para liberar fica inteiro, com o aviso da falha, e não é tentado de novo até o Modo leve ser religado."""
+    alvos = [o for o in camada.objects if o.type in PLACA.geradores.tipos_de_objeto and _modo_de_edicao(o) == "vinculada"
+             and o.name_full not in _M.sem_liberacao and pontos_da_peca.gera_pontos(o, sem=pontos_da_peca.modificador_dos_pontos(o))]
+    if not alvos:
+        return
+    liberados, falhas = liberacao.liberar(alvos, bpy.context.scene, camada, PLACA.liberacao.sem_raiz)
+    _M.sem_liberacao |= {nome for nome, _ in falhas}
+    if liberados:
+        _avisar("WARNING", teto.aviso_da_liberacao([o.name_full for o in liberados], PLACA.liberacao))
+    if falhas:
+        _avisar("ERROR", teto.aviso_de_falha(falhas, PLACA.liberacao))
+
+
+def _avisar(nivel: str, texto: str) -> None:
+    """Um aviso ao artista: no console, no painel, no relatório do Blender (editor Info), pelo operador
+    `NUVENS_OT_aviso_do_modo_leve`, e numa janela sobre a 3D View. O relatório de um operador chamado por script não aparece na
+    barra de status (Blender 5.2.3, visto em 04/12/2026), por isso a janela; ela abre no timer seguinte, porque ao abrir o
+    arquivo (`load_post`) a tela ainda não está pronta."""
+    print(texto, flush=True)
+    _M.avisos.append(texto)
+    janela = next(iter(bpy.context.window_manager.windows), None)
+    if janela is None:   # sem janela (Blender sem interface): só o relatório, que vai ao console
+        bpy.ops.nuvens.aviso_do_modo_leve(nivel=nivel, texto=texto)
+        return
+    with bpy.context.temp_override(window=janela, screen=janela.screen):
+        bpy.ops.nuvens.aviso_do_modo_leve(nivel=nivel, texto=texto)
+    bpy.app.timers.register(lambda: _janela_do_aviso(nivel, texto), first_interval=0.0)
+
+
+def _janela_do_aviso(nivel: str, texto: str) -> None:
+    gerenciador = bpy.context.window_manager
+    janela = next(iter(gerenciador.windows), None)
+    if janela is None:
+        return
+
+    def desenhar(menu: bpy.types.UIPopupMenu, _contexto: bpy.types.Context) -> None:
+        for linha in textwrap.wrap(texto, PLACA.liberacao.largura_do_aviso):
+            menu.layout.label(text=linha)
+
+    with bpy.context.temp_override(window=janela, screen=janela.screen):
+        gerenciador.popup_menu(desenhar, title=PLACA.liberacao.titulo, icon="ERROR" if nivel == "ERROR" else "INFO")
+
+
+def _largar(peca: Peca) -> None:
+    """Devolve a peça, tira a redução dela e a solta da placa."""
+    _devolver(peca)
+    if peca.modo == "override":
+        reducao.tirar(peca.objeto)
+    desenho_na_placa.liberar(peca.nome)
 
 
 def reclassificar() -> None:
@@ -601,14 +789,14 @@ def _olhos() -> list[np.ndarray]:
 
 def _pontos_pedidos(peca: Peca, olhos: list[np.ndarray]) -> int:
     """Quantos pontos a peça precisa na placa para o olho mais perto dela, adiantados: a parte que a distância até a caixa
-    dela pediria a `antecipacao` vezes essa distância."""
+    dela pediria a `antecipacao` vezes essa distância, com o fator do teto de pontos."""
     pd = PLACA.pela_distancia
     caixa = desenho_na_placa.caixa_carregada(peca.nome)
     if caixa is None or not olhos:
         return 0
     cantos = campo_de_visao.cantos_da_caixa(caixa[0], caixa[1], np.asarray(peca.objeto.matrix_world, np.float64))
     perto = min(campo_de_visao.distancia_ate_a_caixa(o, cantos) for o in olhos) * pd.antecipacao
-    parte = campo_de_visao.parte_pela_distancia(perto, *desenho_na_placa.pela_distancia()) * peca.fracao
+    parte = campo_de_visao.parte_pela_distancia(perto, *desenho_na_placa.pela_distancia()) * peca.fracao * _M.fator
     return max(desenho_na_placa.pontos_pedidos(peca.nome, parte), 1)
 
 
@@ -627,8 +815,14 @@ def _carregar_uma() -> float | None:
 
 
 def _uma_volta_da_carga() -> None:
+    _liberar_as_vinculadas(bpy.context.view_layer)   # o que o artista vinculou com o Modo leve ligado, ou um desfazer trouxe de volta
     olhos = _olhos()
-    if _M.refazer or _degrau_mudou(olhos):
+    if _medir_as_pecas():
+        _M.refazer = True
+    olhos_mudaram = _olhos_mudaram(olhos)
+    if _M.refazer or olhos_mudaram:
+        _atualizar_o_teto(olhos)
+    if _M.refazer or (olhos_mudaram and _degrau_mudou()):
         _M.refazer = False
         reclassificar()
     mudou = _passo_da_carga()
@@ -638,17 +832,11 @@ def _uma_volta_da_carga() -> None:
         _redesenhar()
 
 
-def _degrau_mudou(olhos: list[np.ndarray]) -> bool:
-    """Se o olho andou e alguma peça com efeito pede outro degrau da redução. Mexer a vista não avisa o Blender, então o timer
-    confere."""
-    for peca in _M.pecas.values():
-        if peca.motivo not in ("reduzida", "efeito") or not peca.visivel:
-            continue
-        _M.em_curso = peca.nome
-        if _parte_da_reducao(peca, olhos) != peca.parte_da_reducao:
-            return True
-    _M.em_curso = None
-    return False
+def _degrau_mudou() -> bool:
+    """Se alguma peça com efeito pede outro degrau da redução, com a Densidade e o teto de agora. Mexer a vista não avisa o
+    Blender, então o timer confere quando o olho anda."""
+    return any(p.visivel and p.motivo in COM_DEGRAU and p.multiplicador is not None
+               and _parte_da_reducao(p) != p.parte_da_reducao for p in _M.pecas.values())
 
 
 def _medir_o_progresso(olhos: list[np.ndarray]) -> float:
@@ -764,13 +952,19 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
     if not _M.ligado:
         return
     _identificadores.clear()
+    pontos_da_peca.esquecer_os_grupos()
     objetos = _objetos_pelo_nome()
     guardadas = _marcas(bpy.context.view_layer)
     for nome in list(_M.pecas):
         peca = _M.pecas[nome]
         objeto = objetos.get(nome)
-        if objeto is None or not pontos_da_peca.e_peca(objeto):
+        if objeto is None:
             desenho_na_placa.liberar(nome)
+            del _M.pecas[nome]
+            continue
+        peca.objeto = objeto
+        if not pontos_da_peca.e_peca(objeto):
+            _largar(peca)   # o desfazer pode ter deixado nela a redução
             del _M.pecas[nome]
             continue
         peca.objeto = objeto
@@ -791,15 +985,24 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
 @bpy.app.handlers.persistent
 def _antes_de_salvar(_arquivo: str, _grafo: object = None) -> None:
     """Devolve as peças e tira a redução antes de gravar. Entre o save_pre e a gravação o Blender ainda avalia a cena (para a
-    miniatura do arquivo), e o depsgraph_update_post aplicaria tudo de novo: até o save_post, a classificação fica parada."""
+    miniatura do arquivo), e o depsgraph_update_post aplicaria tudo de novo: até o save_post, a classificação fica parada.
+    Com alguma peça reduzida, a miniatura pela câmera avaliaria a cena sem a redução, o que pode não caber na memória: até o
+    save_post, o File Preview Type das preferências fica no de `miniatura_ao_salvar`."""
     if _M.ligado:
         _M.salvando = True
+        if any(p.motivo in COM_REDUCAO for p in _M.pecas.values()):
+            caminhos = bpy.context.preferences.filepaths
+            _M.miniatura = caminhos.file_preview_type
+            caminhos.file_preview_type = PLACA.miniatura_ao_salvar
         _devolver_tudo()   # com as marcas: o arquivo salvo não as leva
 
 
 @bpy.app.handlers.persistent
 def _depois_de_salvar(_arquivo: str, _grafo: object = None) -> None:
     _M.salvando = False
+    if _M.miniatura is not None:
+        bpy.context.preferences.filepaths.file_preview_type = _M.miniatura
+        _M.miniatura = None
     reclassificar()
 
 
@@ -824,6 +1027,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
             _devolver(peca)
     _M.pecas.clear()
     _identificadores.clear()
+    pontos_da_peca.esquecer_os_grupos()
     desenho_na_placa.liberar_tudo()
     selecao_na_placa.devolver_todas()
     _tirar_handlers()
@@ -872,8 +1076,13 @@ def _comecar() -> None:
     _M.pecas.clear()
     _M.erros.clear()
     _M.erro_geral, _M.refazer, _M.salvando = "", False, False
+    _M.fator, _M.pedidos, _M.olhos_do_teto = 1.0, 0.0, ()
+    _M.sem_liberacao.clear()
+    _M.avisos.clear()
+    pontos_da_peca.esquecer_os_grupos()
     pecas_leves.para_as_leves()
     _M.ligado = True
+    _liberar_as_vinculadas(bpy.context.view_layer)   # antes da classificação: o objeto liberado já recebe a redução nela
     _por_handlers()
     if not bpy.app.timers.is_registered(_carregar_uma):
         bpy.app.timers.register(_carregar_uma, first_interval=PLACA.intervalo_da_carga_s, persistent=True)
@@ -962,7 +1171,70 @@ def _ao_mudar_o_botao(gerenciador: bpy.types.WindowManager, _contexto: bpy.types
 
 def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
     opcoes.guardar(gerenciador, CONTROLES)
+    _M.refazer = True   # a Densidade e o teto mudam as partes: o timer refaz o teto e classifica
     _redesenhar()
+
+
+# ---- a confirmação ao desligar ----
+
+def pontos_ao_desligar() -> tuple[float | None, bool]:
+    """Os pontos que a janela desenharia com todas as peças visíveis inteiras (os de entrada vezes o multiplicador medido) e se
+    algum objeto que gera pontos ainda não foi medido (a conta fica abaixo do que será). None sem peça visível."""
+    visiveis = [p for p in _M.pecas.values() if p.visivel]
+    if not visiveis:
+        return None, False
+    medidas = [p for p in visiveis if p.multiplicador is not None]
+    return float(sum(p.entrada * p.multiplicador for p in medidas)), len(medidas) < len(visiveis)   # type: ignore[operator]
+
+
+def linhas_ao_desligar() -> list[str]:
+    pontos, so_parte = pontos_ao_desligar()
+    return teto.linhas_ao_desligar(pontos, so_parte, desenho_na_placa.teto_em_pontos(), PLACA.ao_desligar)
+
+
+class NUVENS_OT_desligar_modo_leve(bpy.types.Operator):
+    """Desliga o Modo leve depois de confirmar: pelo botão, a janela de confirmação diz que tudo volta a ser desenhado inteiro e
+    quantos pontos isso dá. Chamado por script (`EXEC_DEFAULT`) ou pela propriedade do botão, desliga sem perguntar."""
+    bl_idname = "nuvens.desligar_modo_leve"
+    bl_label = PLACA.ao_desligar.titulo
+    bl_description = PLACA.ao_desligar.descricao
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, contexto: bpy.types.Context, _evento: bpy.types.Event) -> set[str]:
+        return contexto.window_manager.invoke_props_dialog(self, width=PLACA.ao_desligar.largura_px, title=PLACA.ao_desligar.titulo,
+                                                           confirm_text=PLACA.ao_desligar.confirmar)
+
+    def draw(self, _contexto: bpy.types.Context) -> None:
+        coluna = self.layout.column(align=True)
+        for linha in linhas_ao_desligar():
+            coluna.label(text=linha)
+
+    def execute(self, contexto: bpy.types.Context) -> set[str]:
+        setattr(contexto.window_manager, PROPRIEDADE_DO_BOTAO, False)   # o update desliga (`_ao_mudar_o_botao`)
+        return {"FINISHED"}
+
+
+class NUVENS_OT_aviso_do_modo_leve(bpy.types.Operator):
+    """Leva um aviso do Modo leve ao relatório do Blender (barra de status e editor Info)."""
+    bl_idname = "nuvens.aviso_do_modo_leve"
+    bl_label = "Aviso do Modo leve"
+    bl_options = {"INTERNAL"}
+
+    nivel: bpy.props.StringProperty()  # type: ignore[valid-type]
+    texto: bpy.props.StringProperty()  # type: ignore[valid-type]
+
+    def execute(self, _contexto: bpy.types.Context) -> set[str]:
+        self.report({self.nivel}, self.texto)
+        return {"FINISHED"}
+
+
+def _botao(layout: bpy.types.UILayout, contexto: bpy.types.Context, **opcoes_do_botao: object) -> None:
+    """O botão do Modo leve: ligado, desliga pela confirmação (`NUVENS_OT_desligar_modo_leve`); desligado ou desligando, liga
+    direto pela propriedade."""
+    if _M.ligado and not _M.desligando:
+        layout.operator(NUVENS_OT_desligar_modo_leve.bl_idname, depress=True, **opcoes_do_botao)
+        return
+    layout.prop(contexto.window_manager, PROPRIEDADE_DO_BOTAO, toggle=True, **opcoes_do_botao)
 
 
 # ---- uma peça completa ----
@@ -1059,14 +1331,14 @@ def _desenhar_as_completas(layout: bpy.types.UILayout) -> None:
 def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, com_lista: bool) -> None:
     """O menu do cabeçalho mostra só o resumo; a aba Nuvens lista também as peças que ficaram no Geometry Nodes, com o motivo."""
     gerenciador = contexto.window_manager
-    layout.prop(gerenciador, PROPRIEDADE_DO_BOTAO, toggle=True, icon="LIGHTPROBE_SPHERE" if _M.ligado else "POINTCLOUD_DATA")
+    _botao(layout, contexto, text=PLACA.nome_do_botao, icon="LIGHTPROBE_SPHERE" if _M.ligado else "POINTCLOUD_DATA")
     coluna = layout.column()
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_ESCALA)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_LUZ)
     densidade = layout.column(align=True)
     densidade.label(text=PLACA.titulo_da_densidade)
     for nome in (desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
-                 desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA):
+                 desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DO_TETO):
         densidade.prop(gerenciador, nome)
     caixa = layout.box().column(align=True)
     for linha in (PLACA.painel.aviso_do_modo, PLACA.painel.aviso_da_luz):
@@ -1075,6 +1347,8 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
         return
     if _M.erro_geral:
         _texto_em_linhas(layout.box().column(align=True), PLACA.painel.erro_da_carga.format(erro=_M.erro_geral))
+    for aviso in _M.avisos:
+        _texto_em_linhas(layout.box().column(align=True), aviso)
     estados = estado_das_pecas()
     carregando = sum(1 for p in _M.pecas.values() if p.motivo == "carregando" and p.visivel)
     if _M.desligando:
@@ -1084,8 +1358,13 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
         layout.progress(factor=_M.progresso, type="BAR", text=f"{PLACA.painel.carregando} {round(_M.progresso * 100)}%")
     motivos = [p.motivo for p in _M.pecas.values()]
     placa = motivos.count("placa") + motivos.count("efeito_na_placa")
-    reduzidas, ocultas = motivos.count("reduzida"), motivos.count("oculta")
+    reduzidas = sum(motivos.count(m) for m in ("reduzida", "medindo", "selecionada_no_teto"))
+    ocultas = motivos.count("oculta")
     contagens = layout.column(align=True)
+    contagens.label(text=PLACA.painel.teto.format(pedidos=f"{_M.pedidos / teto.PONTOS_POR_MILHAO:.1f}",
+                                                  teto=f"{desenho_na_placa.teto_em_pontos() / teto.PONTOS_POR_MILHAO:.1f}"))
+    if _M.fator < 1:
+        contagens.label(text=PLACA.painel.teto_apertando.format(parte=f"{_M.fator * 100:.1f}"))
     for texto, quantas in ((PLACA.painel.contagem_placa, placa), (PLACA.painel.contagem_reduzidas, reduzidas),
                            (PLACA.painel.contagem_gn, len(motivos) - placa - reduzidas - ocultas),
                            (PLACA.painel.contagem_ocultas, ocultas)):
@@ -1138,7 +1417,7 @@ class NUVENS_PT_modo_leve_menu(bpy.types.Panel):
 
 def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
     linha = menu.layout.row(align=True)
-    linha.prop(contexto.window_manager, PROPRIEDADE_DO_BOTAO, toggle=True, text=PLACA.nome_do_botao)
+    _botao(linha, contexto, text=PLACA.nome_do_botao)
     linha.popover(panel=NUVENS_PT_modo_leve_menu.__name__, text="")
 
 
@@ -1201,7 +1480,8 @@ def _desenhar_na_vista() -> None:
                                                      regiao.height, recorte))
 
 
-CLASSES = (NUVENS_PT_modo_leve, NUVENS_PT_modo_leve_menu, NUVENS_OT_peca_completa, NUVENS_OT_ver_selecionadas)
+CLASSES = (NUVENS_PT_modo_leve, NUVENS_PT_modo_leve_menu, NUVENS_OT_peca_completa, NUVENS_OT_ver_selecionadas,
+           NUVENS_OT_desligar_modo_leve, NUVENS_OT_aviso_do_modo_leve)
 
 
 Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
@@ -1209,7 +1489,7 @@ Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None
 
 def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict[str, Propriedade]:
     """O botão e os controles do Modo leve, que o artista escolhe e o arquivo guarda, com nomes e partida do dados.json."""
-    escala, pd = PLACA.escala_do_ponto, PLACA.pela_distancia
+    escala, pd, teto_ = PLACA.escala_do_ponto, PLACA.pela_distancia, PLACA.teto_de_pontos
     return {
         PROPRIEDADE_DO_BOTAO: bpy.props.BoolProperty(name=PLACA.nome_do_botao, description=PLACA.descricao_do_botao,
                                                      default=False, update=ao_mudar_o_botao),
@@ -1222,7 +1502,8 @@ def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict
                                          unit=unidade, update=ao_mudar_um_controle)
            for nome, c, unidade in ((desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, pd.parte_perto, "NONE"),
                                     (desenho_na_placa.PROPRIEDADE_DA_CHEIA, pd.cheia_ate_m, "LENGTH"),
-                                    (desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, pd.parte_minima, "NONE"))},
+                                    (desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, pd.parte_minima, "NONE"),
+                                    (desenho_na_placa.PROPRIEDADE_DO_TETO, teto_, "NONE"))},
     }
 
 

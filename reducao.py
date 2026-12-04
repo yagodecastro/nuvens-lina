@@ -1,7 +1,9 @@
 """Redução das peças com efeito no Modo leve (desde a 1.19.0; até a 1.18, uma cópia reduzida só da sessão).
 
-A peça com efeito (um modificador ligado na janela além do "Pontos da nuvem", ou qualquer um na peça nativa) fica no Geometry
-Nodes, que relê a nuvem inteira a cada quadro. Com o Modo leve ligado, `modo_leve` põe na própria peça, liberada (Library
+A peça com efeito (um modificador ligado na janela além do "Pontos da nuvem", ou qualquer um na peça nativa e no objeto do
+artista que gera pontos, malha só de vértices ou nuvem de pontos) fica no Geometry Nodes, que relê a nuvem inteira a cada
+quadro. No objeto que põe uma esfera ou um pedaço de nuvem em cada ponto, menos pontos de entrada dão, na mesma proporção, menos
+esferas ou pedaços. Com o Modo leve ligado, `modo_leve` põe na própria peça, liberada (Library
 Override) ou local, um modificador de Geometry Nodes no topo da pilha, antes dos efeitos do artista, ligado só na janela
 (`show_render` desligado: o F12, o `render.py` e o *Renderizar a fita* não o veem). Ele entrega uma parte dos pontos da peça,
 a da entrada `entrada_da_parte`, e os efeitos do artista, que ficam ligados, trabalham só com ela. Nada novo aparece no
@@ -176,7 +178,18 @@ def _grupo(atributos: tuple[tuple[str, str], ...]) -> bpy.types.GeometryNodeTree
 
 def _topo(objeto: bpy.types.Object) -> int:
     """O topo da pilha para a redução: na liberada, depois dos modificadores que vêm da biblioteca (o Library Override guarda
-    o modificador local pelo que vem antes dele); na local, o primeiro."""
+    o modificador local pelo que vem antes dele); na local, o primeiro. Só a liberada conta: um objeto local pode trazer
+    `is_override_data` ligado nos modificadores (visto no Sertão do Leo, 04/12/2026, em objetos sem Library Override), e a
+    redução ia para depois deles, sobre as instâncias, e deixava um ponto só."""
+    if objeto.override_library is None:
+        return 0
+    # No objeto liberado que gera pontos, a redução vai antes do Geometry Nodes que gera, mesmo que ele venha da biblioteca:
+    # depois dele, ela receberia as instâncias e deixaria um ponto só. O Blender aceita o modificador local ali; a ordem não
+    # precisa sobreviver no arquivo, porque a redução sai antes de salvar.
+    # A peça antiga liberada segue como antes, depois dos modificadores da biblioteca.
+    gerador = None if pontos_da_peca.modificador_dos_pontos(objeto) is not None else pontos_da_peca.primeiro_gerador(objeto)
+    if gerador is not None:
+        return gerador
     return sum(1 for m in objeto.modifiers if m.is_override_data and not e_da_reducao(m))
 
 
@@ -194,13 +207,17 @@ def por(objeto: bpy.types.Object, parte: float) -> None:
         modificador.show_render, modificador.show_viewport = False, True
     if modificador.show_in_editmode:
         modificador.show_in_editmode = False
+    # Escrever a entrada por `properties.inputs` não avisa o Blender (Blender 5.2: a peça seguia com a parte anterior até outra
+    # mudança a refazer); `update_tag` pede a avaliação de novo.
     entrada = getattr(modificador.properties.inputs, _identificador(grupo, REDUCAO.entrada_da_parte))
     if abs(entrada.value - parte) > _TOLERANCIA:   # a entrada guarda float de 32 bits
         entrada.value = parte
+        objeto.update_tag()
     entrada = getattr(modificador.properties.inputs, _identificador(grupo, REDUCAO.entrada_do_material))
     material = _material(objeto)
     if entrada.value != material:
         entrada.value = material
+        objeto.update_tag()
     onde, topo = list(objeto.modifiers).index(modificador), _topo(objeto)
     if onde != topo:
         objeto.modifiers.move(onde, topo)
@@ -217,6 +234,15 @@ def _material(objeto: bpy.types.Object) -> bpy.types.Material | None:
     if len(slots) > 1:
         raise ValueError(f"a peça tem {len(slots)} materiais; a redução só leva um")
     return slots[0].material if slots else None
+
+
+def parte(objeto: bpy.types.Object) -> float | None:
+    """A parte dos pontos que a redução da peça entrega agora; None sem redução."""
+    nossos = _da_reducao(objeto)
+    if not nossos:
+        return None
+    grupo = nossos[0].node_group
+    return float(getattr(nossos[0].properties.inputs, _identificador(grupo, REDUCAO.entrada_da_parte)).value)
 
 
 def tirar(objeto: bpy.types.Object) -> None:

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 
-from . import dados
+from . import dados, teto
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,8 @@ class Painel:
     contagem_reduzidas: str
     contagem_ocultas: str
     erro_da_carga: str          # com {erro}: o erro da carga que não é de uma peça
+    teto: str                   # com {pedidos} e {teto}, em milhões de pontos
+    teto_apertando: str         # com {parte}: a porcentagem que o teto deixa às peças redutíveis
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,17 @@ class PelaDistancia:
 
 
 @dataclass(frozen=True)
+class CorPeloMaterial:
+    """A cor da peça sem o atributo de cor (`teto.cor_do_material`)."""
+    fonte: str                                   # "viewport_display" ou "cor_base"
+    cor_sem_material: tuple[float, float, float]  # linear: a peça sem material
+
+
+MINIATURAS = ("NONE", "SCREENSHOT")   # as do File Preview Type que não avaliam a cena pela câmera
+FONTES_DA_COR = ("viewport_display", "cor_base")
+
+
+@dataclass(frozen=True)
 class EfeitoAvaliado:
     repouso_s: float            # segundos sem o Blender refazer a geometria da peça com efeito para o resultado ir à placa
 
@@ -84,6 +97,14 @@ class Placa:
     atributo_da_cor: str
     tipo_da_peca_nativa: str    # o tipo do objeto da peça em nuvem de pontos nativa
     atributo_do_raio: str       # o atributo de ponto da peça nativa com o raio do ponto, em metros
+    geradores: teto.Geradores   # o que faz de um objeto do artista um que gera pontos
+    cor_pelo_material: CorPeloMaterial
+    teto_de_pontos: Controle    # em milhões de pontos; o valor em uso é o do painel (`desenho_na_placa.teto_em_pontos`)
+    # A miniatura do arquivo (Preferences > Save & Load > File Preview Type) durante o salvamento com peças reduzidas: o save_pre
+    # tira a redução, e a miniatura da câmera avaliaria a cena inteira (no corte do Sertão de 04/12/2026, de 2,9 a 6,6 GB).
+    miniatura_ao_salvar: str
+    liberacao: teto.Liberacao    # os avisos da liberação dos objetos só vinculados que geram pontos
+    ao_desligar: teto.AoDesligar  # a confirmação ao desligar o Modo leve pelo botão
     entrada_do_tamanho: str
     entrada_dos_pontos: str
     nome_do_botao: str
@@ -137,6 +158,13 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     d = p["pela_distancia"]
     resultado = Placa(
         str(p["nome_do_grupo"]), str(p["atributo_da_cor"]), str(p["tipo_da_peca_nativa"]), str(p["atributo_do_raio"]),
+        teto.Geradores(tuple(str(t) for t in p["geradores"]["tipos_de_objeto"]),
+                       tuple(str(n) for n in p["geradores"]["nos_que_geram_pontos"])),
+        CorPeloMaterial(str(p["cor_pelo_material"]["fonte"]), _vetor(p["cor_pelo_material"]["cor_sem_material"], 3)),  # type: ignore[arg-type]
+        _controle(p["teto_de_pontos"]),
+        str(p["miniatura_ao_salvar"]),
+        teto.Liberacao(**{k: (int(v) if k in ("nomes_no_aviso", "largura_do_aviso") else str(v)) for k, v in p["liberacao"].items()}),
+        teto.AoDesligar(**{k: (int(v) if k == "largura_px" else str(v)) for k, v in p["ao_desligar"].items()}),
         str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
         str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]), str(p["titulo_da_densidade"]),
         str(p["com_luz"]["descricao"]), PelaDistancia(_controle(d["cheia_ate_m"]), _controle(d["parte_minima"]), _controle(d["parte_perto"]), float(d["antecipacao"]),
@@ -152,7 +180,7 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
              _vetor(s["cor_do_texto"], 4), _vetor(s["cor_do_fundo"], 4)),  # type: ignore[arg-type]
         Painel(str(e["aviso_do_modo"]), str(e["aviso_da_luz"]), int(e["linhas_maximas"]), int(e["largura_do_texto"]), str(e["carregando"]),
                str(e["desligando"]), str(e["contagem_placa"]), str(e["contagem_gn"]), str(e["contagem_reduzidas"]), str(e["contagem_ocultas"]),
-               str(e["erro_da_carga"])),
+               str(e["erro_da_carga"]), str(e["teto"]), str(e["teto_apertando"])),
         EfeitoAvaliado(float(p["efeito_avaliado"]["repouso_s"])),
         {str(k): str(v) for k, v in p["motivos"].items()})
     if resultado.luzes_maximas < 1 or resultado.planos_maximos < 1 or resultado.ubos_em_anel < 1:
@@ -169,6 +197,16 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
     degraus = pd.degraus_da_reducao
     if not degraus or degraus[-1] != 1 or degraus[0] <= 0 or any(a >= b for a, b in pairwise(degraus)):
         raise ValueError(f"modo_leve.placa.pela_distancia.degraus_da_reducao: partes crescentes, acima de 0, a última 1; veio {degraus}")
+    if resultado.cor_pelo_material.fonte not in FONTES_DA_COR:
+        raise ValueError(f"modo_leve.placa.cor_pelo_material.fonte: uma de {FONTES_DA_COR}; veio {resultado.cor_pelo_material.fonte!r}")
+    if not resultado.geradores.tipos_de_objeto or not resultado.geradores.nos_que_geram_pontos:
+        raise ValueError("modo_leve.placa.geradores: precisa de pelo menos um tipo de objeto e um nó")
+    if resultado.liberacao.nomes_no_aviso < 1:
+        raise ValueError("modo_leve.placa.liberacao.nomes_no_aviso: precisa ser pelo menos 1")
+    if resultado.miniatura_ao_salvar not in MINIATURAS:
+        raise ValueError(f"modo_leve.placa.miniatura_ao_salvar: use um de {MINIATURAS}")
+    if resultado.teto_de_pontos.minimo <= 0:
+        raise ValueError("modo_leve.placa.teto_de_pontos: o mínimo precisa ser positivo")
     if resultado.efeito_avaliado.repouso_s <= 0:
         raise ValueError("modo_leve.placa.efeito_avaliado: o repouso precisa ser positivo, ou a peça seria lida a cada quadro")
     if not 0 < resultado.ponto_minimo_px <= resultado.ponto_maximo_px:
