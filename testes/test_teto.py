@@ -82,3 +82,21 @@ def test_peca_sem_cor_recebe_a_cor_do_material_em_srgb() -> None:
         teto.cor_do_material("cor_base", (1.0, 1.0, 1.0, 1.0), None, cinza)   # Base Color ligada a um nó
     with pytest.raises(ValueError):
         teto.cor_do_material("outra", (1.0, 1.0, 1.0, 1.0), None, cinza)
+
+
+LIBERACAO = teto.Liberacao("{quantos} liberados: {nomes}", "{quantos} sem liberar: {nomes}", "sem coleção", 2, "e mais {resto}", "Modo leve", 90)
+AO_DESLIGAR = teto.AoDesligar("Desligar?", "Desligar", "desliga", "Tudo volta inteiro.", "Cerca de {pontos} mi.",
+                              "Pelo menos {pontos} mi.", "Passa do teto ({teto} mi).", 400)
+
+
+def test_aviso_da_liberacao_diz_quantos_e_quais() -> None:
+    assert teto.aviso_da_liberacao(["Vila · 5"], LIBERACAO) == "1 liberados: Vila · 5"
+    assert teto.aviso_da_liberacao(["a", "b", "c", "d"], LIBERACAO) == "4 liberados: a, b, e mais 2"
+    assert teto.aviso_de_falha([("a", "sem coleção")], LIBERACAO) == "1 sem liberar: a (sem coleção)"
+
+
+def test_confirmacao_ao_desligar_diz_os_pontos_e_avisa_da_memoria_acima_do_teto() -> None:
+    assert teto.linhas_ao_desligar(None, False, 20e6, AO_DESLIGAR) == ["Tudo volta inteiro."]
+    assert teto.linhas_ao_desligar(5e6, False, 20e6, AO_DESLIGAR) == ["Tudo volta inteiro.", "Cerca de 5.0 mi."]
+    linhas = teto.linhas_ao_desligar(6.76e9, True, 20e6, AO_DESLIGAR)
+    assert linhas == ["Tudo volta inteiro.", "Pelo menos 6 760.0 mi.", "Passa do teto (20 mi)."]

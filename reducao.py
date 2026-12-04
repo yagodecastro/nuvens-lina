@@ -183,6 +183,13 @@ def _topo(objeto: bpy.types.Object) -> int:
     redução ia para depois deles, sobre as instâncias, e deixava um ponto só."""
     if objeto.override_library is None:
         return 0
+    # No objeto liberado que gera pontos, a redução vai antes do Geometry Nodes que gera, mesmo que ele venha da biblioteca:
+    # depois dele, ela receberia as instâncias e deixaria um ponto só. O Blender aceita o modificador local ali; a ordem não
+    # precisa sobreviver no arquivo, porque a redução sai antes de salvar.
+    # A peça antiga liberada segue como antes, depois dos modificadores da biblioteca.
+    gerador = None if pontos_da_peca.modificador_dos_pontos(objeto) is not None else pontos_da_peca.primeiro_gerador(objeto)
+    if gerador is not None:
+        return gerador
     return sum(1 for m in objeto.modifiers if m.is_override_data and not e_da_reducao(m))
 
 

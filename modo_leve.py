@@ -45,6 +45,7 @@ timer: se é de uma peça, ela fica no Geometry Nodes com o erro como motivo at�
 mostra numa linha própria.
 """
 import math
+import textwrap
 import time
 import traceback
 from collections.abc import Callable
@@ -61,6 +62,7 @@ from . import (
     desenho_na_placa,
     leve,
     leves_locais,
+    liberacao,
     marca_do_modo_leve,
     no_visor,
     opcoes,
@@ -128,9 +130,11 @@ class _Estado:
     fator: float = 1.0              # a parte que o teto de pontos deixa a cada peça redutível (`teto.fator`)
     pedidos: float = 0.0            # a soma dos pontos que as peças pedem, antes do teto
     olhos_do_teto: tuple[tuple[float, ...], ...] = ()   # os olhos da última conta do teto
+    sem_liberacao: set[str] = None  # type: ignore[assignment]   # os objetos que não deu para liberar: não se tenta de novo até religar
+    avisos: list[str] = None  # type: ignore[assignment]         # os avisos desta vez ligado (liberações e falhas), que o painel mostra
 
 
-_M = _Estado(pecas={}, erros={})
+_M = _Estado(pecas={}, erros={}, sem_liberacao=set(), avisos=[])
 # Os motivos de uma peça com efeito que pode ter o modificador de redução: reduzida no Geometry Nodes, ou na placa (onde a redução
 # fica como estava, para a geometria dela não ser refeita; ver `_decidir_com_efeito`).
 COM_REDUCAO = ("reduzida", "efeito_na_placa", "medindo", "selecionada_no_teto")
@@ -670,6 +674,52 @@ def _passo() -> None:
     desenho_na_placa.definir_a_cena(entradas, luzes, desenho_na_placa.ambiente_da_cena(bpy.context.scene))
 
 
+def _liberar_as_vinculadas(camada: bpy.types.ViewLayer) -> None:
+    """Libera (Library Override) os objetos só vinculados que geram pontos, que ficariam inteiros, para receberem a redução
+    (`liberacao.py`), e avisa o artista. Roda ao ligar, ao abrir o arquivo e no timer, nunca durante a avaliação do Blender.
+    O que não deu para liberar fica inteiro, com o aviso da falha, e não é tentado de novo até o Modo leve ser religado."""
+    alvos = [o for o in camada.objects if o.type in PLACA.geradores.tipos_de_objeto and _modo_de_edicao(o) == "vinculada"
+             and o.name_full not in _M.sem_liberacao and pontos_da_peca.gera_pontos(o, sem=pontos_da_peca.modificador_dos_pontos(o))]
+    if not alvos:
+        return
+    liberados, falhas = liberacao.liberar(alvos, bpy.context.scene, camada, PLACA.liberacao.sem_raiz)
+    _M.sem_liberacao |= {nome for nome, _ in falhas}
+    if liberados:
+        _avisar("WARNING", teto.aviso_da_liberacao([o.name_full for o in liberados], PLACA.liberacao))
+    if falhas:
+        _avisar("ERROR", teto.aviso_de_falha(falhas, PLACA.liberacao))
+
+
+def _avisar(nivel: str, texto: str) -> None:
+    """Um aviso ao artista: no console, no painel, no relatório do Blender (editor Info), pelo operador
+    `NUVENS_OT_aviso_do_modo_leve`, e numa janela sobre a 3D View. O relatório de um operador chamado por script não aparece na
+    barra de status (Blender 5.2.3, visto em 04/12/2026), por isso a janela; ela abre no timer seguinte, porque ao abrir o
+    arquivo (`load_post`) a tela ainda não está pronta."""
+    print(texto, flush=True)
+    _M.avisos.append(texto)
+    janela = next(iter(bpy.context.window_manager.windows), None)
+    if janela is None:   # sem janela (Blender sem interface): só o relatório, que vai ao console
+        bpy.ops.nuvens.aviso_do_modo_leve(nivel=nivel, texto=texto)
+        return
+    with bpy.context.temp_override(window=janela, screen=janela.screen):
+        bpy.ops.nuvens.aviso_do_modo_leve(nivel=nivel, texto=texto)
+    bpy.app.timers.register(lambda: _janela_do_aviso(nivel, texto), first_interval=0.0)
+
+
+def _janela_do_aviso(nivel: str, texto: str) -> None:
+    gerenciador = bpy.context.window_manager
+    janela = next(iter(gerenciador.windows), None)
+    if janela is None:
+        return
+
+    def desenhar(menu: bpy.types.UIPopupMenu, _contexto: bpy.types.Context) -> None:
+        for linha in textwrap.wrap(texto, PLACA.liberacao.largura_do_aviso):
+            menu.layout.label(text=linha)
+
+    with bpy.context.temp_override(window=janela, screen=janela.screen):
+        gerenciador.popup_menu(desenhar, title=PLACA.liberacao.titulo, icon="ERROR" if nivel == "ERROR" else "INFO")
+
+
 def _largar(peca: Peca) -> None:
     """Devolve a peça, tira a redução dela e a solta da placa."""
     _devolver(peca)
@@ -765,6 +815,7 @@ def _carregar_uma() -> float | None:
 
 
 def _uma_volta_da_carga() -> None:
+    _liberar_as_vinculadas(bpy.context.view_layer)   # o que o artista vinculou com o Modo leve ligado, ou um desfazer trouxe de volta
     olhos = _olhos()
     if _medir_as_pecas():
         _M.refazer = True
@@ -1026,9 +1077,12 @@ def _comecar() -> None:
     _M.erros.clear()
     _M.erro_geral, _M.refazer, _M.salvando = "", False, False
     _M.fator, _M.pedidos, _M.olhos_do_teto = 1.0, 0.0, ()
+    _M.sem_liberacao.clear()
+    _M.avisos.clear()
     pontos_da_peca.esquecer_os_grupos()
     pecas_leves.para_as_leves()
     _M.ligado = True
+    _liberar_as_vinculadas(bpy.context.view_layer)   # antes da classificação: o objeto liberado já recebe a redução nela
     _por_handlers()
     if not bpy.app.timers.is_registered(_carregar_uma):
         bpy.app.timers.register(_carregar_uma, first_interval=PLACA.intervalo_da_carga_s, persistent=True)
@@ -1119,6 +1173,68 @@ def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.t
     opcoes.guardar(gerenciador, CONTROLES)
     _M.refazer = True   # a Densidade e o teto mudam as partes: o timer refaz o teto e classifica
     _redesenhar()
+
+
+# ---- a confirmação ao desligar ----
+
+def pontos_ao_desligar() -> tuple[float | None, bool]:
+    """Os pontos que a janela desenharia com todas as peças visíveis inteiras (os de entrada vezes o multiplicador medido) e se
+    algum objeto que gera pontos ainda não foi medido (a conta fica abaixo do que será). None sem peça visível."""
+    visiveis = [p for p in _M.pecas.values() if p.visivel]
+    if not visiveis:
+        return None, False
+    medidas = [p for p in visiveis if p.multiplicador is not None]
+    return float(sum(p.entrada * p.multiplicador for p in medidas)), len(medidas) < len(visiveis)   # type: ignore[operator]
+
+
+def linhas_ao_desligar() -> list[str]:
+    pontos, so_parte = pontos_ao_desligar()
+    return teto.linhas_ao_desligar(pontos, so_parte, desenho_na_placa.teto_em_pontos(), PLACA.ao_desligar)
+
+
+class NUVENS_OT_desligar_modo_leve(bpy.types.Operator):
+    """Desliga o Modo leve depois de confirmar: pelo botão, a janela de confirmação diz que tudo volta a ser desenhado inteiro e
+    quantos pontos isso dá. Chamado por script (`EXEC_DEFAULT`) ou pela propriedade do botão, desliga sem perguntar."""
+    bl_idname = "nuvens.desligar_modo_leve"
+    bl_label = PLACA.ao_desligar.titulo
+    bl_description = PLACA.ao_desligar.descricao
+    bl_options = {"INTERNAL"}
+
+    def invoke(self, contexto: bpy.types.Context, _evento: bpy.types.Event) -> set[str]:
+        return contexto.window_manager.invoke_props_dialog(self, width=PLACA.ao_desligar.largura_px, title=PLACA.ao_desligar.titulo,
+                                                           confirm_text=PLACA.ao_desligar.confirmar)
+
+    def draw(self, _contexto: bpy.types.Context) -> None:
+        coluna = self.layout.column(align=True)
+        for linha in linhas_ao_desligar():
+            coluna.label(text=linha)
+
+    def execute(self, contexto: bpy.types.Context) -> set[str]:
+        setattr(contexto.window_manager, PROPRIEDADE_DO_BOTAO, False)   # o update desliga (`_ao_mudar_o_botao`)
+        return {"FINISHED"}
+
+
+class NUVENS_OT_aviso_do_modo_leve(bpy.types.Operator):
+    """Leva um aviso do Modo leve ao relatório do Blender (barra de status e editor Info)."""
+    bl_idname = "nuvens.aviso_do_modo_leve"
+    bl_label = "Aviso do Modo leve"
+    bl_options = {"INTERNAL"}
+
+    nivel: bpy.props.StringProperty()  # type: ignore[valid-type]
+    texto: bpy.props.StringProperty()  # type: ignore[valid-type]
+
+    def execute(self, _contexto: bpy.types.Context) -> set[str]:
+        self.report({self.nivel}, self.texto)
+        return {"FINISHED"}
+
+
+def _botao(layout: bpy.types.UILayout, contexto: bpy.types.Context, **opcoes_do_botao: object) -> None:
+    """O botão do Modo leve: ligado, desliga pela confirmação (`NUVENS_OT_desligar_modo_leve`); desligado ou desligando, liga
+    direto pela propriedade."""
+    if _M.ligado and not _M.desligando:
+        layout.operator(NUVENS_OT_desligar_modo_leve.bl_idname, depress=True, **opcoes_do_botao)
+        return
+    layout.prop(contexto.window_manager, PROPRIEDADE_DO_BOTAO, toggle=True, **opcoes_do_botao)
 
 
 # ---- uma peça completa ----
@@ -1215,7 +1331,7 @@ def _desenhar_as_completas(layout: bpy.types.UILayout) -> None:
 def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, com_lista: bool) -> None:
     """O menu do cabeçalho mostra só o resumo; a aba Nuvens lista também as peças que ficaram no Geometry Nodes, com o motivo."""
     gerenciador = contexto.window_manager
-    layout.prop(gerenciador, PROPRIEDADE_DO_BOTAO, toggle=True, icon="LIGHTPROBE_SPHERE" if _M.ligado else "POINTCLOUD_DATA")
+    _botao(layout, contexto, text=PLACA.nome_do_botao, icon="LIGHTPROBE_SPHERE" if _M.ligado else "POINTCLOUD_DATA")
     coluna = layout.column()
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_ESCALA)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_LUZ)
@@ -1231,6 +1347,8 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
         return
     if _M.erro_geral:
         _texto_em_linhas(layout.box().column(align=True), PLACA.painel.erro_da_carga.format(erro=_M.erro_geral))
+    for aviso in _M.avisos:
+        _texto_em_linhas(layout.box().column(align=True), aviso)
     estados = estado_das_pecas()
     carregando = sum(1 for p in _M.pecas.values() if p.motivo == "carregando" and p.visivel)
     if _M.desligando:
@@ -1299,7 +1417,7 @@ class NUVENS_PT_modo_leve_menu(bpy.types.Panel):
 
 def _no_cabecalho(menu: bpy.types.Header, contexto: bpy.types.Context) -> None:
     linha = menu.layout.row(align=True)
-    linha.prop(contexto.window_manager, PROPRIEDADE_DO_BOTAO, toggle=True, text=PLACA.nome_do_botao)
+    _botao(linha, contexto, text=PLACA.nome_do_botao)
     linha.popover(panel=NUVENS_PT_modo_leve_menu.__name__, text="")
 
 
@@ -1362,7 +1480,8 @@ def _desenhar_na_vista() -> None:
                                                      regiao.height, recorte))
 
 
-CLASSES = (NUVENS_PT_modo_leve, NUVENS_PT_modo_leve_menu, NUVENS_OT_peca_completa, NUVENS_OT_ver_selecionadas)
+CLASSES = (NUVENS_PT_modo_leve, NUVENS_PT_modo_leve_menu, NUVENS_OT_peca_completa, NUVENS_OT_ver_selecionadas,
+           NUVENS_OT_desligar_modo_leve, NUVENS_OT_aviso_do_modo_leve)
 
 
 Mudanca = Callable[[bpy.types.WindowManager, bpy.types.Context], None] | None

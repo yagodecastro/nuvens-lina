@@ -98,3 +98,58 @@ def cor_do_material(fonte: str, viewport_display: tuple[float, ...] | None, cor_
     else:
         raise ValueError(f"fonte da cor pelo material desconhecida: {fonte!r}")
     return np.array([*linear_para_srgb(np.array(linear)), 1.0], np.float32)
+
+
+@dataclass(frozen=True)
+class Liberacao:
+    """Os avisos da liberação dos objetos só vinculados que geram pontos (`placa.liberacao` no dados.json)."""
+    aviso: str              # com {quantos} e {nomes}
+    falha: str              # com {quantos} e {nomes}
+    sem_raiz: str           # o motivo da falha do objeto que não chega à cena por uma coleção local
+    nomes_no_aviso: int
+    e_mais: str             # com {resto}
+    titulo: str             # o título da janela do aviso
+    largura_do_aviso: int   # em caracteres, para quebrar o aviso em linhas
+
+
+def _nomes(nomes: list[str], textos: Liberacao) -> str:
+    mostrados = nomes[:textos.nomes_no_aviso]
+    resto = len(nomes) - len(mostrados)
+    return ", ".join(mostrados) + (f", {textos.e_mais.format(resto=resto)}" if resto else "")
+
+
+def aviso_da_liberacao(nomes: list[str], textos: Liberacao) -> str:
+    """O aviso dos objetos liberados, com quantos e os nomes (até `nomes_no_aviso`)."""
+    return textos.aviso.format(quantos=len(nomes), nomes=_nomes(nomes, textos))
+
+
+def aviso_de_falha(falhas: list[tuple[str, str]], textos: Liberacao) -> str:
+    """O aviso dos objetos que não foram liberados, cada nome com o motivo."""
+    return textos.falha.format(quantos=len(falhas), nomes=_nomes([f"{nome} ({motivo})" for nome, motivo in falhas], textos))
+
+
+@dataclass(frozen=True)
+class AoDesligar:
+    """A confirmação ao desligar o Modo leve (`placa.ao_desligar` no dados.json)."""
+    titulo: str
+    confirmar: str
+    descricao: str
+    explicacao: str
+    pontos: str              # com {pontos}, em milhões
+    pontos_pelo_menos: str   # com {pontos}, quando algum objeto que gera pontos ainda não foi medido
+    memoria: str             # com {teto}, em milhões
+    largura_px: int
+
+
+def linhas_ao_desligar(pontos_inteiros: float | None, so_parte_medida: bool, teto_em_pontos: float,
+                       textos: AoDesligar) -> list[str]:
+    """As linhas da confirmação: o que acontece e, quando dá para estimar, os pontos que a janela passa a desenhar, com o aviso de
+    memória se eles passam do teto. `pontos_inteiros` None: sem estimativa (nenhuma peça visível)."""
+    linhas = [textos.explicacao]
+    if pontos_inteiros is None:
+        return linhas
+    milhoes = f"{pontos_inteiros / PONTOS_POR_MILHAO:,.1f}".replace(",", " ")
+    linhas.append((textos.pontos_pelo_menos if so_parte_medida else textos.pontos).format(pontos=milhoes))
+    if pontos_inteiros > teto_em_pontos:
+        linhas.append(textos.memoria.format(teto=f"{teto_em_pontos / PONTOS_POR_MILHAO:.0f}"))
+    return linhas

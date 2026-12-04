@@ -103,6 +103,8 @@ class Placa:
     # A miniatura do arquivo (Preferences > Save & Load > File Preview Type) durante o salvamento com peças reduzidas: o save_pre
     # tira a redução, e a miniatura da câmera avaliaria a cena inteira (no corte do Sertão de 04/12/2026, de 2,9 a 6,6 GB).
     miniatura_ao_salvar: str
+    liberacao: teto.Liberacao    # os avisos da liberação dos objetos só vinculados que geram pontos
+    ao_desligar: teto.AoDesligar  # a confirmação ao desligar o Modo leve pelo botão
     entrada_do_tamanho: str
     entrada_dos_pontos: str
     nome_do_botao: str
@@ -161,6 +163,8 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         CorPeloMaterial(str(p["cor_pelo_material"]["fonte"]), _vetor(p["cor_pelo_material"]["cor_sem_material"], 3)),  # type: ignore[arg-type]
         _controle(p["teto_de_pontos"]),
         str(p["miniatura_ao_salvar"]),
+        teto.Liberacao(**{k: (int(v) if k in ("nomes_no_aviso", "largura_do_aviso") else str(v)) for k, v in p["liberacao"].items()}),
+        teto.AoDesligar(**{k: (int(v) if k == "largura_px" else str(v)) for k, v in p["ao_desligar"].items()}),
         str(p["entrada_do_tamanho"]), str(p["entrada_dos_pontos"]), str(p["botao"]["nome"]),
         str(p["botao"]["descricao"]), _controle(p["escala_do_ponto"]), str(p["com_luz"]["nome"]), str(p["titulo_da_densidade"]),
         str(p["com_luz"]["descricao"]), PelaDistancia(_controle(d["cheia_ate_m"]), _controle(d["parte_minima"]), _controle(d["parte_perto"]), float(d["antecipacao"]),
@@ -197,6 +201,8 @@ def placa(arquivo: Path = dados.ARQUIVO, sistema: str | None = None) -> Placa:
         raise ValueError(f"modo_leve.placa.cor_pelo_material.fonte: uma de {FONTES_DA_COR}; veio {resultado.cor_pelo_material.fonte!r}")
     if not resultado.geradores.tipos_de_objeto or not resultado.geradores.nos_que_geram_pontos:
         raise ValueError("modo_leve.placa.geradores: precisa de pelo menos um tipo de objeto e um nó")
+    if resultado.liberacao.nomes_no_aviso < 1:
+        raise ValueError("modo_leve.placa.liberacao.nomes_no_aviso: precisa ser pelo menos 1")
     if resultado.miniatura_ao_salvar not in MINIATURAS:
         raise ValueError(f"modo_leve.placa.miniatura_ao_salvar: use um de {MINIATURAS}")
     if resultado.teto_de_pontos.minimo <= 0:

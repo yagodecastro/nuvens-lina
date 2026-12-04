@@ -80,6 +80,19 @@ def gera_pontos(objeto: bpy.types.Object, sem: bpy.types.Modifier | None = None)
                             nos, PLACA.geradores)
 
 
+def primeiro_gerador(objeto: bpy.types.Object) -> int | None:
+    """A posição, na pilha sem a redução, do primeiro Geometry Nodes ligado na janela que gera pontos (fora o "Pontos da nuvem");
+    None se nenhum gera."""
+    sem = modificador_dos_pontos(objeto)
+    pilha = [m for m in objeto.modifiers if not (m.type == "NODES" and m.node_group is not None and m.node_group.get(PLACA_REDUCAO) is not None)]
+    for posicao, modificador in enumerate(pilha):
+        if modificador.type != "NODES" or not modificador.show_viewport or modificador.node_group is None or modificador == sem:
+            continue
+        if any(no in PLACA.geradores.nos_que_geram_pontos for no in _nos(modificador.node_group, set())):
+            return posicao
+    return None
+
+
 def e_peca(objeto: bpy.types.Object) -> bool:
     """Se o objeto é uma peça: malha antiga com o modificador, nuvem nativa ou objeto do artista que gera pontos."""
     return modificador_dos_pontos(objeto) is not None or e_nativa(objeto) or gera_pontos(objeto)
