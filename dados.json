@@ -23,6 +23,69 @@
    "semente": 0
   },
   "raio_da_selecao_px": 4,
+  "malhas": {
+   "LEIA": "As malhas do projeto do ITA CE (nuvens-blender/nuvens_de_pontos/ita-ce/malha_no_blender.py) que o Modo leve mostra no lugar das nuvens, só na janela. `pasta` é relativa à pasta da biblioteca da peça; `pecas` diz de qual malha é cada objeto de peça (pelo nome); `arquivos` diz, por malha, o .blend e a coleção que ele tem de ligar.",
+   "pasta": "../../malha-ita-ce",
+   "nome_do_controle": "Malhas no lugar das nuvens",
+   "descricao": "Onde há malha do projeto (os prédios do ITA CE e a urbanização), o Modo leve a mostra no lugar da nuvem de pontos, só na janela: bem mais leve para abrir e navegar. A malha tem a cor do projeto, não a da captação. O render não muda",
+   "colecao_do_complemento": "Modo leve: malhas",
+   "propriedade_do_objeto": "modo_leve_malha",
+   "nome_do_objeto": "Malha: {chave}",
+   "contagem": "Malhas no lugar das nuvens: {quantas}",
+   "sem_arquivo": "malha {chave}: arquivo {arquivo} não encontrado",
+   "pecas": {
+    "ita-ce-alojamento": "ALOJAMENTO",
+    "ita-ce-alojamento-mobilia": "ALOJAMENTO",
+    "ita-ce-apoio-adm": "APOIO_ADM",
+    "ita-ce-apoio-adm-mobilia": "APOIO_ADM",
+    "ita-ce-cofz": "COFZ",
+    "ita-ce-cofz-mobilia": "COFZ",
+    "ita-ce-engenharia": "ENGENHARIA",
+    "ita-ce-engenharia-mobilia": "ENGENHARIA",
+    "ita-ce-gsau": "GSAU",
+    "ita-ce-gsau-mobilia": "GSAU",
+    "ita-ce-hto": "HTO",
+    "ita-ce-hto-mobilia": "HTO",
+    "ita-ce-rancho": "RANCHO",
+    "ita-ce-rancho-mobilia": "RANCHO",
+    "cobogo-do-predio-de-engenharia": "ENGENHARIA",
+    "ita-ce-urbanizacao-detalhes": "URBANIZACAO"
+   },
+   "arquivos": {
+    "ALOJAMENTO": {
+     "arquivo": "ALOJAMENTO-casca.blend",
+     "colecao": "ALOJAMENTO"
+    },
+    "APOIO_ADM": {
+     "arquivo": "APOIO_ADM-casca.blend",
+     "colecao": "APOIO_ADM"
+    },
+    "COFZ": {
+     "arquivo": "COFZ-casca.blend",
+     "colecao": "COFZ"
+    },
+    "ENGENHARIA": {
+     "arquivo": "ENGENHARIA-casca.blend",
+     "colecao": "ENGENHARIA"
+    },
+    "GSAU": {
+     "arquivo": "GSAU-casca.blend",
+     "colecao": "GSAU"
+    },
+    "HTO": {
+     "arquivo": "HTO-casca.blend",
+     "colecao": "HTO"
+    },
+    "RANCHO": {
+     "arquivo": "RANCHO-casca.blend",
+     "colecao": "RANCHO"
+    },
+    "URBANIZACAO": {
+     "arquivo": "URBANIZACAO-casca.blend",
+     "colecao": "URBANIZACAO"
+    }
+   }
+  },
   "versao_leve": {
    "sufixo": "-leve",
    "fracao_dos_pontos": 0.1,
@@ -240,7 +303,8 @@
     "sem_espaco": "sem espaço na placa",
     "erro": "erro ao carregar ({erro})",
     "selecionada": "selecionada",
-    "oculta": "oculta"
+    "oculta": "oculta",
+    "malha": "malha {modificador} no lugar da nuvem"
    }
   },
   "propriedades_da_cena": {
