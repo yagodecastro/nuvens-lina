@@ -32,3 +32,8 @@ def test_liberacao_do_vinculado_que_gera_pontos_aviso_e_desligar_sem_janela() ->
     saida = _rodar("liberar_e_desligar.py")
     assert "LIBERAR_E_DESLIGAR: tudo confere" in saida
     assert "WARNING" in saida or "foram liberados" in saida   # o aviso chega ao relatório do Blender
+
+
+@pytest.mark.skipif(BLENDER is None, reason=SEM_BLENDER)
+def test_malha_do_projeto_no_lugar_da_nuvem_entra_sai_e_nao_fica_no_arquivo() -> None:
+    assert "MALHAS_NO_LUGAR: tudo confere" in _rodar("malhas_no_lugar.py")

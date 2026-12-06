@@ -63,6 +63,7 @@ from . import (
     leve,
     leves_locais,
     liberacao,
+    malhas_leves,
     marca_do_modo_leve,
     no_visor,
     opcoes,
@@ -79,7 +80,9 @@ from .opcoes import Propriedade
 
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
-CONTROLES = (desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
+PROPRIEDADE_DAS_MALHAS = "modo_leve_com_malhas"
+_malhas_desejadas: dict[str, str] = {}   # chave da malha -> pasta da biblioteca de uma peça dela; o timer põe e tira as malhas por isto
+CONTROLES = (PROPRIEDADE_DAS_MALHAS, desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
              desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO,
              desenho_na_placa.PROPRIEDADE_DO_TETO)
 DEGRAUS = PLACA.pela_distancia.degraus_da_reducao
@@ -311,6 +314,8 @@ def _devolver_tudo() -> None:
     reducao.tirar_de_todas()
     _devolver_pelas_marcas()
     _contorno_do_blender(False)
+    _malhas_desejadas.clear()
+    malhas_leves.tirar_todas()
 
 
 def _contorno_do_blender(desligar: bool) -> None:
@@ -381,6 +386,15 @@ def _decidir(peca: Peca, modificador: bpy.types.Modifier | None, escondidas: set
     if efeitos:
         _decidir_com_efeito(peca, modificador, efeitos)
         return
+    chave = malhas_leves.existe(objeto) if getattr(bpy.context.window_manager, PROPRIEDADE_DAS_MALHAS) else None
+    if chave is not None:
+        # A malha do projeto no lugar da nuvem: a peça sai do desenho da janela, como na placa, e a placa não a carrega.
+        desenho_na_placa.liberar(peca.nome)
+        _aplicar(peca, modificador)
+        peca.destino, peca.motivo, peca.detalhe = "malha", "malha", chave
+        return
+    if peca.motivo == "malha":
+        _devolver(peca)   # a escolha foi desligada, ou a malha sumiu do disco: a peça volta e é decidida como as outras
     if modificador is None:
         raio = desenho_na_placa.raio_da_peca(peca.nome)   # a nativa: conhecido depois de preparada
         peca.raio_m, peca.fracao = (0.0 if raio is None else raio), 1.0
@@ -672,6 +686,20 @@ def _passo() -> None:
     entradas += [Entrada(p.nome, p.objeto, p.raio_m, p.fracao, True, so_na_selecao=True) for p in _M.pecas.values()
                  if p.motivo == "selecionada" and desenho_na_placa.carregada(p.nome, p.objeto)]
     desenho_na_placa.definir_a_cena(entradas, luzes, desenho_na_placa.ambiente_da_cena(bpy.context.scene))
+    _malhas_desejadas.clear()
+    for p in _M.pecas.values():
+        pasta = malhas_leves.pasta_da_biblioteca(p.objeto) if p.destino == "malha" and p.visivel else None
+        if pasta is not None:
+            _malhas_desejadas.setdefault(p.detalhe, pasta)
+
+
+def _sincronizar_as_malhas() -> None:
+    """Põe e tira as malhas na cena. Só no timer: criar objeto e ligar biblioteca não cabe no handler do depsgraph, de onde a
+    classificação também roda."""
+    if not malhas_leves.a_sincronizar(_malhas_desejadas):
+        return
+    malhas_leves.sincronizar(bpy.context.scene, _malhas_desejadas)
+    _redesenhar()
 
 
 def _liberar_as_vinculadas(camada: bpy.types.ViewLayer) -> None:
@@ -825,6 +853,7 @@ def _uma_volta_da_carga() -> None:
     if _M.refazer or (olhos_mudaram and _degrau_mudou()):
         _M.refazer = False
         reclassificar()
+    _sincronizar_as_malhas()
     mudou = _passo_da_carga()
     progresso = _medir_o_progresso(olhos)
     if mudou or progresso != _M.progresso:
@@ -952,6 +981,7 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
     if not _M.ligado:
         return
     _identificadores.clear()
+    malhas_leves.esquecer()
     pontos_da_peca.esquecer_os_grupos()
     objetos = _objetos_pelo_nome()
     guardadas = _marcas(bpy.context.view_layer)
@@ -1015,6 +1045,8 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
     escolhas = opcoes.ler(bpy.context.scene, (PROPRIEDADE_DO_BOTAO, *CONTROLES))
     ligado = bool(escolhas.pop(PROPRIEDADE_DO_BOTAO))
     _contorno_guardado.clear()   # as 3D Views do arquivo anterior morreram; o arquivo novo traz o valor salvo
+    malhas_leves.apagar_restos()
+    _malhas_desejadas.clear()
     reducao.apagar_restos()   # antes das marcas: as cópias da 1.18 têm os nomes das peças nelas
     _devolver_pelas_marcas()
     objetos = _objetos_pelo_nome()
@@ -1111,6 +1143,8 @@ def _comecar_a_desligar() -> None:
     instante faz o Blender calcular todas juntas e pode fechá-lo por falta de memória. Até voltar, cada peça segue pela placa;
     as reduzidas também voltam uma por vez, e as outras saem já. A carga para sozinha (`_carregar_uma` vê o `desligando`)."""
     _M.desligando = True
+    _malhas_desejadas.clear()
+    malhas_leves.tirar_todas()
     for nome in [n for n, p in _M.pecas.items() if not _a_devolver(p)]:
         desenho_na_placa.liberar(nome)
         del _M.pecas[nome]
@@ -1335,6 +1369,7 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     coluna = layout.column()
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_ESCALA)
     coluna.prop(gerenciador, desenho_na_placa.PROPRIEDADE_DA_LUZ)
+    coluna.prop(gerenciador, PROPRIEDADE_DAS_MALHAS)
     densidade = layout.column(align=True)
     densidade.label(text=PLACA.titulo_da_densidade)
     for nome in (desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
@@ -1360,20 +1395,24 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
     placa = motivos.count("placa") + motivos.count("efeito_na_placa")
     reduzidas = sum(motivos.count(m) for m in ("reduzida", "medindo", "selecionada_no_teto"))
     ocultas = motivos.count("oculta")
+    malhas = motivos.count("malha")
     contagens = layout.column(align=True)
     contagens.label(text=PLACA.painel.teto.format(pedidos=f"{_M.pedidos / teto.PONTOS_POR_MILHAO:.1f}",
                                                   teto=f"{desenho_na_placa.teto_em_pontos() / teto.PONTOS_POR_MILHAO:.1f}"))
     if _M.fator < 1:
         contagens.label(text=PLACA.painel.teto_apertando.format(parte=f"{_M.fator * 100:.1f}"))
     for texto, quantas in ((PLACA.painel.contagem_placa, placa), (PLACA.painel.contagem_reduzidas, reduzidas),
-                           (PLACA.painel.contagem_gn, len(motivos) - placa - reduzidas - ocultas),
+                           (malhas_leves.MALHAS.contagem, malhas),
+                           (PLACA.painel.contagem_gn, len(motivos) - placa - reduzidas - ocultas - malhas),
                            (PLACA.painel.contagem_ocultas, ocultas)):
-        contagens.label(text=texto.format(quantas=quantas))
+        if texto != malhas_leves.MALHAS.contagem or quantas:
+            contagens.label(text=texto.format(quantas=quantas))
     if not com_lista:
         return
     if not _M.desligando:
         _desenhar_as_completas(layout)
-    no_gn = [(nome, estado) for nome, estado in estados if estado not in (PLACA.motivos["placa"], PLACA.motivos["oculta"])]
+    no_gn = [(nome, estado) for nome, estado in estados
+             if estado not in (PLACA.motivos["placa"], PLACA.motivos["oculta"]) and _M.pecas[nome].motivo != "malha"]
     coluna = layout.column(align=True)
     for nome, estado in no_gn[:PLACA.painel.linhas_maximas]:
         coluna.label(text=nome.split(" [")[0], icon="DOT")
@@ -1498,6 +1537,9 @@ def definicoes(ao_mudar_o_botao: Mudanca, ao_mudar_um_controle: Mudanca) -> dict
             update=ao_mudar_um_controle),
         desenho_na_placa.PROPRIEDADE_DA_LUZ: bpy.props.BoolProperty(
             name=PLACA.nome_da_luz, description=PLACA.descricao_da_luz, default=True, update=ao_mudar_um_controle),
+        PROPRIEDADE_DAS_MALHAS: bpy.props.BoolProperty(
+            name=malhas_leves.MALHAS.nome_do_controle, description=malhas_leves.MALHAS.descricao, default=False,
+            update=ao_mudar_um_controle),
         **{nome: bpy.props.FloatProperty(name=c.nome, description=c.descricao, default=c.partida, min=c.minimo, max=c.maximo,
                                          unit=unidade, update=ao_mudar_um_controle)
            for nome, c, unidade in ((desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO, pd.parte_perto, "NONE"),

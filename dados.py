@@ -110,6 +110,46 @@ def versao_leve(arquivo: Path = ARQUIVO) -> VersaoLeve:
     return leve
 
 
+@dataclass(frozen=True)
+class Arquivo:
+    arquivo: str
+    colecao: str
+
+
+@dataclass(frozen=True)
+class Malhas:
+    """As malhas do projeto que o Modo leve mostra no lugar das nuvens (malhas_leves.py)."""
+    pasta: str                                   # relativa à pasta da biblioteca da peça
+    nome_do_controle: str
+    descricao: str
+    colecao_do_complemento: str
+    propriedade_do_objeto: str
+    nome_do_objeto: str                          # com {chave}
+    contagem: str                                # com {quantas}
+    sem_arquivo: str                             # com {chave} e {arquivo}
+    pecas: dict[str, str]                        # nome do objeto da peça -> chave da malha
+    arquivos: dict[str, Arquivo]                 # chave da malha -> o .blend e a coleção
+
+    def chave_da_peca(self, nome_do_objeto: str) -> str | None:
+        """A malha do objeto de peça (com ou sem o ` [biblioteca]` que o Blender põe nos vinculados), ou None."""
+        return self.pecas.get(nome_do_objeto.split(" [")[0])
+
+    def caminho(self, pasta_da_biblioteca: str, chave: str) -> str:
+        """O `.blend` da malha `chave`, a partir da pasta da biblioteca da peça."""
+        return os.path.normpath(os.path.join(pasta_da_biblioteca, self.pasta, self.arquivos[chave].arquivo))
+
+
+def malhas(arquivo: Path = ARQUIVO) -> Malhas:
+    m = _tabela(arquivo)["modo_leve"]["malhas"]
+    arquivos = {str(k): Arquivo(str(v["arquivo"]), str(v["colecao"])) for k, v in m["arquivos"].items()}
+    pecas = {str(k): str(v) for k, v in m["pecas"].items()}
+    sem_malha = sorted(set(pecas.values()) - set(arquivos))
+    if sem_malha:
+        raise ValueError(f"modo_leve.malhas.pecas: sem arquivo em `arquivos`: {sem_malha}")
+    return Malhas(str(m["pasta"]), str(m["nome_do_controle"]), str(m["descricao"]), str(m["colecao_do_complemento"]),
+                  str(m["propriedade_do_objeto"]), str(m["nome_do_objeto"]), str(m["contagem"]), str(m["sem_arquivo"]), pecas, arquivos)
+
+
 def geradas_no_complemento(arquivo: Path = ARQUIVO) -> GeradasNoComplemento:
     g = _tabela(arquivo)["modo_leve"]["versao_leve"]["geradas_no_complemento"]
     geradas = GeradasNoComplemento(str(g["pasta"]), float(g["intervalo_s"]), int(g["nice_fora_do_windows"]),
