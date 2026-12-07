@@ -126,6 +126,8 @@ class MalhaDeColecao:
 @dataclass(frozen=True)
 class MalhaGerada:
     grupo: str              # o nome do Geometry Nodes e do modificador
+    pasta: str              # dentro da pasta de usuário do complemento, onde as malhas geradas ficam guardadas
+    malha: str              # o nome da malha dentro de cada arquivo guardado
     divisoes: float         # o voxel é a diagonal da peça dividida por isto, entre o mínimo e o máximo
     voxel_min_m: float
     voxel_max_m: float
@@ -173,7 +175,7 @@ def malhas(arquivo: Path = ARQUIVO) -> Malhas:
 
 
 def _gerada(g: dict) -> MalhaGerada:  # type: ignore[type-arg]
-    return MalhaGerada(str(g["grupo"]), float(g["divisoes"]), float(g["voxel_min_m"]), float(g["voxel_max_m"]),
+    return MalhaGerada(str(g["grupo"]), str(g["pasta"]), str(g["malha"]), float(g["divisoes"]), float(g["voxel_min_m"]), float(g["voxel_max_m"]),
                        float(g["raio_por_voxel"]), int(g["amostra"]), tuple(float(x) for x in g["cor_sem_cor"]))  # type: ignore[arg-type]
 
 
