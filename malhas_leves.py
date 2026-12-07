@@ -15,6 +15,7 @@ from . import dados
 
 MALHAS = dados.malhas()
 _ligadas: dict[str, bpy.types.Library] = {}   # chave da malha -> a biblioteca que o complemento ligou para ela
+_cena_das_malhas: tuple[str, str] | None = None   # a cena e a camada em que as malhas estão
 _colecoes_postas: dict[str, bpy.types.Library] = {}   # coleção da cena trocada -> a biblioteca da malha dela
 _postas: dict[str, tuple[float, ...]] = {}    # as malhas que a última sincronização deixou na cena -> onde
 
@@ -22,9 +23,9 @@ _postas: dict[str, tuple[float, ...]] = {}    # as malhas que a última sincroni
 def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
     """A pasta do `.blend` de onde vem a peça (liberada ou só vinculada), ou None se o objeto é local."""
     from . import (
+        leves_locais,
         pecas_leves,  # importa o Blender inteiro: só aqui, para o resto deste módulo ficar testável
     )
-    from . import leves_locais
     biblioteca = pecas_leves.biblioteca_de(objeto)
     if biblioteca is None:
         return None
@@ -321,7 +322,32 @@ def _tirar_colecao(nome: str) -> None:
         bpy.data.libraries.remove(biblioteca)
 
 
+def acompanhar_a_cena(cena: bpy.types.Scene, camada: bpy.types.ViewLayer) -> None:
+    """As malhas vão com a cena aberta: a coleção do complemento fica só nela, e as coleções trocadas ficam escondidas só na
+    camada aberta (nas outras cenas, que não têm as malhas, voltam a aparecer)."""
+    global _cena_das_malhas
+    chave = (cena.name_full, camada.name)
+    if chave == _cena_das_malhas:
+        return
+    _cena_das_malhas = chave
+    colecao = bpy.data.collections.get(MALHAS.colecao_do_complemento)
+    if colecao is not None:
+        for outra in bpy.data.scenes:
+            if outra != cena and colecao.name in outra.collection.children:
+                outra.collection.children.unlink(colecao)
+        if colecao.name not in cena.collection.children:
+            cena.collection.children.link(colecao)
+    for outra in bpy.data.scenes:
+        for vista in outra.view_layers:
+            for nome in _colecoes_postas:
+                da_cena = _camada_da_colecao(vista.layer_collection, nome)
+                if da_cena is not None:
+                    da_cena.hide_viewport = vista == camada and outra == cena
+
+
 def tirar_todas() -> None:
+    global _cena_das_malhas
+    _cena_das_malhas = None
     """Tira as malhas, os vínculos e a coleção do complemento: antes de salvar, ao desligar e ao abrir outro arquivo."""
     for chave in list(_vazios()):
         _tirar(chave)
@@ -338,6 +364,8 @@ def tirar_todas() -> None:
 def apagar_restos() -> None:
     """Ao abrir um arquivo: o que um salvamento automático levou das malhas (os vazios, a coleção e os vínculos) sai, que o
     Modo leve as põe de novo se a escolha estiver ligada. Esquece também as bibliotecas do arquivo anterior."""
+    global _cena_das_malhas
+    _cena_das_malhas = None
     _ligadas.clear()
     _postas.clear()
     _colecoes_postas.clear()
