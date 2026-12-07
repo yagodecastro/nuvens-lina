@@ -710,6 +710,7 @@ def _sincronizar_as_malhas() -> None:
         malhas_leves.sincronizar_colecoes(bpy.context.scene, bpy.context.view_layer, colecoes)
         _M.refazer = True
         _redesenhar()
+        return   # as peças das coleções trocadas são decididas de novo antes de se gerar malha para alguma
     if malhas_leves.geradas_a_sincronizar(_malhas_geradas):
         malhas_leves.sincronizar_geradas(bpy.context.scene, _malhas_geradas)
         _redesenhar()
