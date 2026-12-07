@@ -24,17 +24,137 @@ def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
     from . import (
         pecas_leves,  # importa o Blender inteiro: só aqui, para o resto deste módulo ficar testável
     )
+    from . import leves_locais
     biblioteca = pecas_leves.biblioteca_de(objeto)
-    return None if biblioteca is None else os.path.dirname(bpy.path.abspath(biblioteca.filepath))
+    if biblioteca is None:
+        return None
+    caminho = leves_locais.completa_de(biblioteca) or bpy.path.abspath(biblioteca.filepath)   # a leve feita no Mac: a completa
+    return os.path.dirname(bpy.path.abspath(caminho))
+
+
+GERADA = "gerada:"   # prefixo da chave da malha que o complemento gera dos pontos, quando a peça não tem malha no disco
+
+
+def _colecoes_acima(objeto: bpy.types.Object) -> list[str]:
+    """As coleções do objeto e todas as que as contêm, da mais perto à mais longe: a peça de várias nuvens em subcoleções."""
+    pais: dict[str, list[bpy.types.Collection]] = {}
+    for c in bpy.data.collections:
+        for filha in c.children:
+            pais.setdefault(filha.name_full, []).append(c)
+    nomes: list[str] = []
+    fila = list(objeto.users_collection)
+    while fila:
+        c = fila.pop(0)
+        if c.name in nomes:
+            continue
+        nomes.append(c.name)
+        fila.extend(pais.get(c.name_full, []))
+    return nomes
 
 
 def existe(objeto: bpy.types.Object) -> str | None:
-    """A chave da malha do objeto se o `.blend` dela está no disco; senão None."""
-    chave = MALHAS.chave_da_peca(objeto.name)
-    pasta = pasta_da_biblioteca(objeto) if chave is not None else None
-    if chave is None or pasta is None or not os.path.isfile(MALHAS.caminho(pasta, chave)):
-        return None
-    return chave
+    """A chave da malha do objeto: a do disco (pelo nome do objeto ou de uma coleção dele, com ou sem o lugar na frente) ou,
+    sem ela, a gerada dos pontos."""
+    pasta = pasta_da_biblioteca(objeto)
+    lugar = os.path.basename(pasta) if pasta is not None else ""
+    nomes = [objeto.name] + _colecoes_acima(objeto)
+    for nome in nomes:
+        base = nome.split(" [")[0]
+        chave = MALHAS.pecas.get(f"{lugar}/{base}") or MALHAS.pecas.get(base)
+        if chave is not None and pasta is not None and os.path.isfile(MALHAS.caminho(pasta, chave)):
+            return chave
+    return GERADA + objeto.name_full
+
+
+def _grupo_da_gerada() -> bpy.types.NodeTree:
+    """Object Info da peça (no lugar dela) -> a malha que ela tiver + os pontos em volume e de volta em malha, com a cor média."""
+    nome = MALHAS.gerada.grupo
+    g = bpy.data.node_groups.get(nome)
+    if g is not None:
+        return g
+    g = bpy.data.node_groups.new(nome, "GeometryNodeTree")
+    g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    n = g.nodes
+    sai = n.new("NodeGroupOutput")
+    info = n.new("GeometryNodeObjectInfo")
+    info.name = "Peça"
+    info.transform_space = "RELATIVE"
+    partes = n.new("GeometryNodeSeparateComponents")
+    volume = n.new("GeometryNodePointsToVolume")
+    volume.name = "Volume"
+    volume.inputs["Resolution Mode"].default_value = "Size"
+    malha = n.new("GeometryNodeVolumeToMesh")
+    juntar = n.new("GeometryNodeJoinGeometry")
+    material = n.new("GeometryNodeSetMaterial")
+    material.name = "Material"
+    g.links.new(info.outputs["Geometry"], partes.inputs[0])
+    g.links.new(partes.outputs["Point Cloud"], volume.inputs["Points"])
+    g.links.new(volume.outputs[0], malha.inputs[0])
+    g.links.new(malha.outputs[0], juntar.inputs[0])
+    g.links.new(partes.outputs["Mesh"], juntar.inputs[0])
+    g.links.new(juntar.outputs[0], material.inputs["Geometry"])
+    g.links.new(material.outputs[0], sai.inputs[0])
+    return g
+
+
+def _cor_media(objeto: bpy.types.Object) -> tuple[float, float, float, float]:
+    dados_da_peca = objeto.data
+    cor = getattr(dados_da_peca, "attributes", {}).get("Col") if objeto.type == "POINTCLOUD" else None
+    if cor is None or not len(cor.data):
+        return tuple(MALHAS.gerada.cor_sem_cor)  # type: ignore[return-value]
+    passo = max(1, len(cor.data) // MALHAS.gerada.amostra)
+    soma = [0.0, 0.0, 0.0]
+    usados = range(0, len(cor.data), passo)
+    for i in usados:
+        c = cor.data[i].color
+        soma[0] += c[0]; soma[1] += c[1]; soma[2] += c[2]
+    n = len(usados)
+    return (soma[0] / n, soma[1] / n, soma[2] / n, 1.0)
+
+
+def geradas_a_sincronizar(desejadas: dict[str, bpy.types.Object]) -> bool:
+    return set(desejadas) != {o[PROPRIEDADE_DA_GERADA] for o in bpy.data.objects if PROPRIEDADE_DA_GERADA in o}
+
+
+def sincronizar_geradas(cena: bpy.types.Scene, desejadas: dict[str, bpy.types.Object]) -> None:
+    """Uma malha leve gerada dos pontos para cada peça sem malha no disco: um objeto de malha que lê a peça (Object Info), no
+    lugar dela, com o voxel pela diagonal da peça. Só na janela; sai com as outras malhas."""
+    postas = {o[PROPRIEDADE_DA_GERADA]: o for o in bpy.data.objects if PROPRIEDADE_DA_GERADA in o}
+    for chave in [c for c in postas if c not in desejadas]:
+        _tirar_gerada(postas[chave])
+    modelo = _grupo_da_gerada() if desejadas else None
+    for chave, peca in desejadas.items():
+        if chave in postas:
+            continue
+        assert modelo is not None
+        grupo = modelo.copy()
+        grupo.nodes["Peça"].inputs["Object"].default_value = peca
+        diagonal = peca.dimensions.length
+        voxel = min(MALHAS.gerada.voxel_max_m, max(MALHAS.gerada.voxel_min_m, diagonal / MALHAS.gerada.divisoes))
+        grupo.nodes["Volume"].inputs["Voxel Size"].default_value = voxel
+        grupo.nodes["Volume"].inputs["Radius"].default_value = voxel * MALHAS.gerada.raio_por_voxel
+        cor = bpy.data.materials.new(MALHAS.nome_do_objeto.format(chave=peca.name))
+        cor.diffuse_color = _cor_media(peca)
+        grupo.nodes["Material"].inputs["Material"].default_value = cor
+        objeto = bpy.data.objects.new(MALHAS.nome_do_objeto.format(chave=peca.name), bpy.data.meshes.new(peca.name))
+        objeto.modifiers.new(MALHAS.gerada.grupo, "NODES").node_group = grupo
+        objeto.hide_render = True
+        objeto.hide_select = True
+        objeto[PROPRIEDADE_DA_GERADA] = chave
+        _colecao_do_complemento(cena).objects.link(objeto)
+
+
+def _tirar_gerada(objeto: bpy.types.Object) -> None:
+    malha = objeto.data
+    for m in objeto.modifiers:
+        if m.type == "NODES" and m.node_group is not None:
+            for no in m.node_group.nodes:
+                if no.name == "Material" and no.inputs["Material"].default_value is not None:
+                    bpy.data.materials.remove(no.inputs["Material"].default_value)
+            bpy.data.node_groups.remove(m.node_group)
+    bpy.data.objects.remove(objeto)
+    bpy.data.meshes.remove(malha)
 
 
 def _colecao_do_complemento(cena: bpy.types.Scene) -> bpy.types.Collection:
@@ -127,6 +247,7 @@ def _tirar(chave: str) -> None:
 
 
 PROPRIEDADE_DA_COLECAO = "modo_leve_malha_da_colecao"
+PROPRIEDADE_DA_GERADA = "modo_leve_malha_gerada"
 
 
 def colecoes_desejadas() -> dict[str, str]:
@@ -207,6 +328,8 @@ def tirar_todas() -> None:
     _postas.clear()
     for nome in list(_colecoes_postas):
         _tirar_colecao(nome)
+    for objeto in [o for o in bpy.data.objects if PROPRIEDADE_DA_GERADA in o]:
+        _tirar_gerada(objeto)
     colecao = bpy.data.collections.get(MALHAS.colecao_do_complemento)
     if colecao is not None and not colecao.objects:
         bpy.data.collections.remove(colecao)
@@ -218,6 +341,8 @@ def apagar_restos() -> None:
     _ligadas.clear()
     _postas.clear()
     _colecoes_postas.clear()
+    for objeto in [o for o in bpy.data.objects if PROPRIEDADE_DA_GERADA in o]:
+        _tirar_gerada(objeto)
     for vazio in [o for o in bpy.data.objects if PROPRIEDADE_DA_COLECAO in o]:
         nome = vazio[PROPRIEDADE_DA_COLECAO]
         colecao = vazio.instance_collection

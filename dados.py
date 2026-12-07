@@ -124,6 +124,17 @@ class MalhaDeColecao:
 
 
 @dataclass(frozen=True)
+class MalhaGerada:
+    grupo: str              # o nome do Geometry Nodes e do modificador
+    divisoes: float         # o voxel é a diagonal da peça dividida por isto, entre o mínimo e o máximo
+    voxel_min_m: float
+    voxel_max_m: float
+    raio_por_voxel: float
+    amostra: int            # quantos pontos, no máximo, entram na cor média
+    cor_sem_cor: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
 class Malhas:
     """As malhas do projeto que o Modo leve mostra no lugar das nuvens (malhas_leves.py)."""
     pasta: str                                   # relativa à pasta da biblioteca da peça
@@ -137,6 +148,7 @@ class Malhas:
     pecas: dict[str, str]                        # nome do objeto da peça -> chave da malha
     arquivos: dict[str, Arquivo]                 # chave da malha -> o .blend e a coleção
     colecoes: dict[str, MalhaDeColecao]          # nome da coleção da cena -> a malha que entra no lugar dela inteira
+    gerada: MalhaGerada                          # a malha leve feita dos pontos, para a peça sem malha no disco
 
     def chave_da_peca(self, nome_do_objeto: str) -> str | None:
         """A malha do objeto de peça (com ou sem o ` [biblioteca]` que o Blender põe nos vinculados), ou None."""
@@ -157,7 +169,12 @@ def malhas(arquivo: Path = ARQUIVO) -> Malhas:
     colecoes = {str(k): MalhaDeColecao(str(v["lugar"]), str(v["arquivo"]), str(v["colecao"])) for k, v in m["colecoes"].items()}
     return Malhas(str(m["pasta"]), str(m["nome_do_controle"]), str(m["descricao"]), str(m["colecao_do_complemento"]),
                   str(m["propriedade_do_objeto"]), str(m["nome_do_objeto"]), str(m["contagem"]), str(m["sem_arquivo"]), pecas, arquivos,
-                  colecoes)
+                  colecoes, _gerada(m["gerada"]))
+
+
+def _gerada(g: dict) -> MalhaGerada:  # type: ignore[type-arg]
+    return MalhaGerada(str(g["grupo"]), float(g["divisoes"]), float(g["voxel_min_m"]), float(g["voxel_max_m"]),
+                       float(g["raio_por_voxel"]), int(g["amostra"]), tuple(float(x) for x in g["cor_sem_cor"]))  # type: ignore[arg-type]
 
 
 def geradas_no_complemento(arquivo: Path = ARQUIVO) -> GeradasNoComplemento:

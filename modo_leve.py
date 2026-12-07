@@ -82,6 +82,7 @@ from .opcoes import Propriedade
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
 PROPRIEDADE_DAS_MALHAS = "modo_leve_com_malhas"
+_malhas_geradas: dict[str, bpy.types.Object] = {}   # chave da malha gerada -> a peça de que ela sai
 _malhas_desejadas: dict[str, tuple[str, Matrix]] = {}   # chave da malha -> pasta da biblioteca de uma peça dela e onde a malha vai
 CONTROLES = (PROPRIEDADE_DAS_MALHAS, desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
              desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO,
@@ -688,7 +689,11 @@ def _passo() -> None:
                  if p.motivo == "selecionada" and desenho_na_placa.carregada(p.nome, p.objeto)]
     desenho_na_placa.definir_a_cena(entradas, luzes, desenho_na_placa.ambiente_da_cena(bpy.context.scene))
     _malhas_desejadas.clear()
+    _malhas_geradas.clear()
     for p in _M.pecas.values():
+        if p.destino == "malha" and p.visivel and p.detalhe.startswith(malhas_leves.GERADA):
+            _malhas_geradas[p.detalhe] = p.objeto
+            continue
         pasta = malhas_leves.pasta_da_biblioteca(p.objeto) if p.destino == "malha" and p.visivel else None
         if pasta is not None:
             _malhas_desejadas.setdefault(p.detalhe, (pasta, malhas_leves.deslocamento(p.objeto)))
@@ -701,6 +706,9 @@ def _sincronizar_as_malhas() -> None:
     if malhas_leves.colecoes_a_sincronizar(colecoes):
         malhas_leves.sincronizar_colecoes(bpy.context.scene, bpy.context.view_layer, colecoes)
         _M.refazer = True
+        _redesenhar()
+    if malhas_leves.geradas_a_sincronizar(_malhas_geradas):
+        malhas_leves.sincronizar_geradas(bpy.context.scene, _malhas_geradas)
         _redesenhar()
     if not malhas_leves.a_sincronizar(_malhas_desejadas):
         return
