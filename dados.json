@@ -346,6 +346,13 @@
     "texto_gerando": "Gerando a versão leve de {peca} ({fila} na fila)"
    }
   },
+  "versao_vazia": {
+   "LEIA": "A versão vazia de cada peça, `<peça><sufixo>.blend` ao lado da completa na biblioteca (gerar_vazia.py): os mesmos objetos, coleções e materiais, com as nuvens de pontos sem nenhum ponto. Com o Modo leve e as malhas ligados, cada biblioteca cujas nuvens têm todas malha no disco passa à vazia, e o arquivo é salvo assim: abre sem ler os pontos. Desligar as malhas ou o Modo leve volta às completas, e o render que roda nesta janela de uma vez (Renderizar a fita, um script) também; o F12 roda à parte e não pode trocar, por isso avisa (`aviso_no_render`). O render da VM troca a vazia pela completa pelo sufixo, como faz com a leve (`versoes_leves` do render.json do sala-imersiva-blender). `propriedade_dos_pontos`: quantos pontos a nuvem da completa tem, gravado na nuvem vazia.",
+   "sufixo": "-vazia",
+   "propriedade_dos_pontos": "pontos_da_completa",
+   "contagem": "Peças sem os pontos na memória: {quantas}",
+   "aviso_no_render": "O F12 renderizou {quantas} peça(s) sem os pontos: com as malhas no lugar das nuvens, elas ficam na versão vazia. Desligue \"Malhas no lugar das nuvens\" antes do F12."
+  },
   "placa": {
    "nome_do_grupo": "Pontos da nuvem",
    "atributo_da_cor": "Col",

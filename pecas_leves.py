@@ -44,9 +44,11 @@ def _leve_da_biblioteca(caminho: str) -> str | None:
 
 
 def _completas_soltas() -> list[bpy.types.Library]:
-    """As bibliotecas vinculadas direto pela cena que estão na completa e não têm a leve ao lado."""
+    """As bibliotecas vinculadas direto pela cena que estão na completa e não têm a leve ao lado. The empty versions
+    (pecas_vazias.py) are not full pieces."""
+    from . import pecas_vazias
     return [b for b in bpy.data.libraries if b.parent is None and VERSAO_LEVE.completa_de(b.filepath) is None
-            and not leves_locais.e_daqui(b.filepath) and _leve_da_biblioteca(b.filepath) is None]
+            and not leves_locais.e_daqui(b.filepath) and _leve_da_biblioteca(b.filepath) is None and not pecas_vazias.e_vazia(b)]
 
 
 def pecas_com_as_duas() -> list[tuple[bpy.types.Library, bool]]:
@@ -83,21 +85,22 @@ def trocar_uma(biblioteca: bpy.types.Library, completa: bool) -> bool:
     return True
 
 
-def _trocar(para_leves: bool) -> int:
-    trocas = _trocas(para_leves)
+def _trocar(para_leves: bool, menos: frozenset[str] = frozenset()) -> int:
+    trocas = [(b, novo) for b, novo in _trocas(para_leves) if b.name not in menos]
     for biblioteca, novo in trocas:
         biblioteca.filepath = novo
         biblioteca.reload()
     return len(trocas)
 
 
-def para_as_leves() -> int:
+def para_as_leves(menos: frozenset[str] = frozenset()) -> int:
     """Passa as peças da cena às versões leves; devolve quantas bibliotecas trocou. As peças sem a leve ao lado vão para a
-    gravada aqui ou, sem ela, para a fila de leves_locais."""
-    trocadas = _trocar(True)
+    gravada aqui ou, sem ela, para a fila de leves_locais. `menos`: libraries (by name) about to go to their empty version,
+    which need no light one."""
+    trocadas = _trocar(True, menos)
     leves_locais.ativar(True)
     sem_leve = []
-    for biblioteca in _completas_soltas():
+    for biblioteca in [b for b in _completas_soltas() if b.name not in menos]:
         if leves_locais.trocar_para_a_leve(biblioteca):
             trocadas += 1
         else:

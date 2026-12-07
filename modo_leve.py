@@ -69,6 +69,7 @@ from . import (
     no_visor,
     opcoes,
     pecas_leves,
+    pecas_vazias,
     pontos_da_peca,
     reducao,
     selecao_na_placa,
@@ -137,6 +138,7 @@ class _Estado:
     olhos_do_teto: tuple[tuple[float, ...], ...] = ()   # os olhos da última conta do teto
     sem_liberacao: set[str] = None  # type: ignore[assignment]   # os objetos que não deu para liberar: não se tenta de novo até religar
     avisos: list[str] = None  # type: ignore[assignment]         # os avisos desta vez ligado (liberações e falhas), que o painel mostra
+    vazias_conferidas: tuple[int, int] | None = None   # objects and libraries when the empty versions were last decided
 
 
 _M = _Estado(pecas={}, erros={}, sem_liberacao=set(), avisos=[])
@@ -720,6 +722,35 @@ def _sincronizar_as_malhas() -> None:
     _redesenhar()
 
 
+def _com_malhas() -> bool:
+    return bool(getattr(bpy.context.window_manager, PROPRIEDADE_DAS_MALHAS))
+
+
+def _sem_os_pontos() -> Callable[[bpy.types.Object], bool]:
+    colecoes = malhas_leves.colecoes_desejadas()
+    return lambda objeto: malhas_leves.sem_os_pontos(objeto, colecoes)
+
+
+def _sincronizar_as_vazias() -> None:
+    """With the meshes on, every library whose point clouds all have a mesh that needs no points goes to its empty version
+    (pecas_vazias.py), and an empty one whose mesh went missing comes back; with the meshes off, all come back. Decided again
+    only when the file gains or loses objects or libraries, after an undo or a control change, or on opening."""
+    if not _com_malhas():
+        if pecas_vazias.vazias():
+            _trocar_bibliotecas(pecas_vazias.vazias(), pecas_vazias.para_a_completa)
+        _M.vazias_conferidas = None
+        return
+    agora = (len(bpy.data.objects), len(bpy.data.libraries))
+    if _M.vazias_conferidas == agora:
+        return
+    para_vazias, para_completas = pecas_vazias.sincronizar(_sem_os_pontos())
+    if para_completas:
+        _trocar_bibliotecas(para_completas, pecas_vazias.para_a_completa)
+    if para_vazias:
+        _trocar_bibliotecas(para_vazias, pecas_vazias.para_a_vazia)
+    _M.vazias_conferidas = (len(bpy.data.objects), len(bpy.data.libraries))
+
+
 def _liberar_as_vinculadas(camada: bpy.types.ViewLayer) -> None:
     """Libera (Library Override) os objetos só vinculados que geram pontos, que ficariam inteiros, para receberem a redução
     (`liberacao.py`), e avisa o artista. Roda ao ligar, ao abrir o arquivo e no timer, nunca durante a avaliação do Blender.
@@ -872,6 +903,7 @@ def _uma_volta_da_carga() -> None:
         _M.refazer = False
         reclassificar()
     _sincronizar_as_malhas()
+    _sincronizar_as_vazias()
     mudou = _passo_da_carga()
     progresso = _medir_o_progresso(olhos)
     if mudou or progresso != _M.progresso:
@@ -999,6 +1031,7 @@ def _depois_de_desfazer(_cena: bpy.types.Scene, _grafo: object = None) -> None:
     if not _M.ligado:
         return
     _identificadores.clear()
+    _M.vazias_conferidas = None
     malhas_leves.esquecer()
     pontos_da_peca.esquecer_os_grupos()
     objetos = _objetos_pelo_nome()
@@ -1088,6 +1121,7 @@ def _ao_abrir(_arquivo: str, _grafo: object = None) -> None:
             setattr(gerenciador, nome, valor)
     if not ligado:
         pecas_leves.para_as_completas()   # o arquivo é salvo apontando para as leves
+        pecas_vazias.para_as_completas()   # and, with the meshes on, for the empty ones
     if getattr(gerenciador, PROPRIEDADE_DO_BOTAO) != ligado:
         setattr(gerenciador, PROPRIEDADE_DO_BOTAO, ligado)   # o update liga ou só guarda o desligado
     elif ligado:
@@ -1130,7 +1164,13 @@ def _comecar() -> None:
     _M.sem_liberacao.clear()
     _M.avisos.clear()
     pontos_da_peca.esquecer_os_grupos()
-    pecas_leves.para_as_leves()
+    _M.vazias_conferidas = None
+    if _com_malhas():
+        para_vazias, _ = pecas_vazias.sincronizar(_sem_os_pontos())
+        pecas_leves.para_as_leves(frozenset(b.name for b in para_vazias))   # these go to the empty version on the first timer pass
+    else:
+        pecas_vazias.para_as_completas()
+        pecas_leves.para_as_leves()
     _M.ligado = True
     _liberar_as_vinculadas(bpy.context.view_layer)   # antes da classificação: o objeto liberado já recebe a redução nela
     _por_handlers()
@@ -1185,6 +1225,7 @@ def _devolver_uma() -> float | None:
     if peca is None:
         _parar()
         pecas_leves.para_as_completas()
+        pecas_vazias.para_as_completas()
         return None
     _devolver(peca)
     if peca.motivo in COM_REDUCAO:
@@ -1223,7 +1264,8 @@ def _ao_mudar_o_botao(gerenciador: bpy.types.WindowManager, _contexto: bpy.types
 
 def _ao_mudar_um_controle(gerenciador: bpy.types.WindowManager, _contexto: bpy.types.Context) -> None:
     opcoes.guardar(gerenciador, CONTROLES)
-    _M.refazer = True   # a Densidade e o teto mudam as partes: o timer refaz o teto e classifica
+    _M.refazer = True
+    _M.vazias_conferidas = None   # a Densidade e o teto mudam as partes: o timer refaz o teto e classifica
     _redesenhar()
 
 
@@ -1292,8 +1334,13 @@ def _botao(layout: bpy.types.UILayout, contexto: bpy.types.Context, **opcoes_do_
 # ---- uma peça completa ----
 
 def ver_pecas(bibliotecas: list[bpy.types.Library], completa: bool) -> int:
-    """Põe as peças destas bibliotecas na versão completa ou na leve, com o Modo leve ligado. Antes, as peças que vêm delas
-    saem da placa e da redução; depois, como num desfazer, os objetos são buscados de novo e a classificação as lê do zero."""
+    """Põe as peças destas bibliotecas na versão completa ou na leve, com o Modo leve ligado."""
+    return _trocar_bibliotecas(bibliotecas, lambda b: pecas_leves.trocar_uma(b, completa))
+
+
+def _trocar_bibliotecas(bibliotecas: list[bpy.types.Library], trocar: Callable[[bpy.types.Library], bool]) -> int:
+    """Swaps these libraries with `trocar`, with the Modo leve on. Before, the pieces that come from them leave the GPU and the
+    reduction; after, as in an undo, the objects are fetched again and the classification reads them from scratch."""
     nomes = {b.name for b in bibliotecas}
     for nome in [n for n, p in _M.pecas.items() if (b := pecas_leves.biblioteca_de(p.objeto)) is not None and b.name in nomes]:
         peca = _M.pecas.pop(nome)
@@ -1301,7 +1348,7 @@ def ver_pecas(bibliotecas: list[bpy.types.Library], completa: bool) -> int:
         if peca.motivo in COM_REDUCAO:
             reducao.tirar(peca.objeto)
         desenho_na_placa.liberar(nome)
-    trocadas = sum(pecas_leves.trocar_uma(bpy.data.libraries[nome], completa) for nome in sorted(nomes))
+    trocadas = sum(trocar(bpy.data.libraries[nome]) for nome in sorted(nomes))
     _depois_de_desfazer(bpy.context.scene)
     _redesenhar()
     return trocadas
@@ -1425,6 +1472,8 @@ def _desenhar_o_painel(layout: bpy.types.UILayout, contexto: bpy.types.Context, 
                            (PLACA.painel.contagem_ocultas, ocultas)):
         if texto != malhas_leves.MALHAS.contagem or quantas:
             contagens.label(text=texto.format(quantas=quantas))
+    if vazias := len(pecas_vazias.vazias()):
+        contagens.label(text=pecas_vazias.VERSAO_VAZIA.contagem.format(quantas=vazias))
     if not com_lista:
         return
     if not _M.desligando:
@@ -1580,10 +1629,12 @@ def register() -> None:
     for menu in MENUS_DO_OUTLINER:
         menu.append(_no_outliner)
     selecao_na_placa.ao_mudar_a_selecao = reclassificar
+    pecas_vazias.ao_trocar = lambda: _depois_de_desfazer(bpy.context.scene)
 
 
 def unregister() -> None:
     selecao_na_placa.ao_mudar_a_selecao = None
+    pecas_vazias.ao_trocar = None
     _parar()
     if _ao_abrir in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_ao_abrir)

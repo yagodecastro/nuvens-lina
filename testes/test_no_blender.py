@@ -37,3 +37,8 @@ def test_liberacao_do_vinculado_que_gera_pontos_aviso_e_desligar_sem_janela() ->
 @pytest.mark.skipif(BLENDER is None, reason=SEM_BLENDER)
 def test_malha_do_projeto_no_lugar_da_nuvem_entra_sai_e_nao_fica_no_arquivo() -> None:
     assert "MALHAS_NO_LUGAR: tudo confere" in _rodar("malhas_no_lugar.py")
+
+
+@pytest.mark.skipif(BLENDER is None, reason=SEM_BLENDER)
+def test_versao_vazia_abre_sem_a_completa_e_o_render_nesta_janela_tem_os_pontos() -> None:
+    assert "PECAS_VAZIAS: tudo confere" in _rodar("pecas_vazias.py")

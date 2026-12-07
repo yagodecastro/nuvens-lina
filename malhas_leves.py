@@ -54,20 +54,42 @@ def _colecoes_acima(objeto: bpy.types.Object) -> list[str]:
     return nomes
 
 
-def existe(objeto: bpy.types.Object) -> str | None:
-    """A chave da malha do objeto: a do disco (pelo nome do objeto ou de uma coleção dele, com ou sem o lugar na frente) ou,
-    sem ela, a gerada dos pontos."""
+def _do_disco(objeto: bpy.types.Object, nomes: list[str]) -> str | None:
+    """The key of the object's mesh on disk (by the name of the object or of a collection of it, with or without the place
+    in front), or None."""
     pasta = pasta_da_biblioteca(objeto)
-    lugar = os.path.basename(pasta) if pasta is not None else ""
-    nomes = [objeto.name] + _colecoes_acima(objeto)
+    if pasta is None:
+        return None
+    lugar = os.path.basename(pasta)
     for nome in nomes:
         base = nome.split(" [")[0]
         chave = MALHAS.pecas.get(f"{lugar}/{base}") or MALHAS.pecas.get(base)
-        if chave is not None and pasta is not None and os.path.isfile(MALHAS.caminho(pasta, chave)):
+        if chave is not None and os.path.isfile(MALHAS.caminho(pasta, chave)):
             return chave
+    return None
+
+
+def sem_os_pontos(objeto: bpy.types.Object, colecoes: dict[str, str]) -> bool:
+    """Whether the piece is shown by a mesh that does not need its points, in any scene: a mesh on disk, or a collection of it
+    swapped whole (`colecoes`, from `colecoes_desejadas`). A generated mesh needs the points, so it does not count."""
+    nomes = [objeto.name] + _colecoes_acima(objeto)
+    return _do_disco(objeto, nomes) is not None or any(n in colecoes for n in nomes[1:])
+
+
+def existe(objeto: bpy.types.Object) -> str | None:
+    """A chave da malha do objeto: a do disco (pelo nome do objeto ou de uma coleção dele, com ou sem o lugar na frente) ou,
+    sem ela, a gerada dos pontos."""
+    nomes = [objeto.name] + _colecoes_acima(objeto)
+    chave = _do_disco(objeto, nomes)
+    if chave is not None:
+        return chave
     trocada = next((n for n in nomes[1:] if n in _colecoes_postas), None)
     if trocada is not None:
         return DA_COLECAO + trocada   # a coleção inteira já está em malha: a peça só sai da janela
+    from . import pecas_leves, pecas_vazias
+    biblioteca = pecas_leves.biblioteca_de(objeto)
+    if biblioteca is not None and pecas_vazias.e_vazia(biblioteca):
+        return None   # no points to make a mesh from: modo_leve brings the full piece back
     return GERADA + objeto.name_full
 
 

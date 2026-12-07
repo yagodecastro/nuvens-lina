@@ -99,6 +99,40 @@ def modo_leve(arquivo: Path = ARQUIVO) -> ModoLeve:
     return leve
 
 
+@dataclass(frozen=True)
+class VersaoVazia:
+    """The empty version of a piece (pecas_vazias.py, gerar_vazia.py): `<piece><sufixo>.blend` next to the full one."""
+    sufixo: str
+    propriedade_dos_pontos: str    # on each empty point cloud: how many points the full one has
+    contagem: str                  # with {quantas}
+    aviso_no_render: str           # with {quantas}
+
+    def vazia_de(self, caminho: str) -> str | None:
+        """The path of the empty version of a piece, written the same way (relative stays relative), or None if `caminho`
+        is already an empty version or not a .blend."""
+        raiz, extensao = os.path.splitext(caminho)
+        if extensao.lower() != ".blend" or raiz.endswith(self.sufixo):
+            return None
+        return raiz + self.sufixo + extensao
+
+    def completa_de(self, caminho: str) -> str | None:
+        """The path of the full piece of an empty version, or None if `caminho` is not an empty version."""
+        raiz, extensao = os.path.splitext(caminho)
+        if extensao.lower() != ".blend" or not raiz.endswith(self.sufixo):
+            return None
+        return raiz[:-len(self.sufixo)] + extensao
+
+
+def versao_vazia(arquivo: Path = ARQUIVO) -> VersaoVazia:
+    v = _tabela(arquivo)["modo_leve"]["versao_vazia"]
+    vazia = VersaoVazia(str(v["sufixo"]), str(v["propriedade_dos_pontos"]), str(v["contagem"]), str(v["aviso_no_render"]))
+    if not vazia.sufixo:
+        raise ValueError("modo_leve.versao_vazia.sufixo: não pode ser vazio")
+    if vazia.sufixo == versao_leve(arquivo).sufixo:
+        raise ValueError("modo_leve.versao_vazia.sufixo: tem de ser outro que o da versão leve")
+    return vazia
+
+
 def versao_leve(arquivo: Path = ARQUIVO) -> VersaoLeve:
     v = _tabela(arquivo)["modo_leve"]["versao_leve"]
     leve = VersaoLeve(str(v["sufixo"]), float(v["fracao_dos_pontos"]), int(v["semente"]), str(v["titulo_da_lista"]),

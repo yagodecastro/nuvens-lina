@@ -21,3 +21,20 @@ def test_leve_nao_ganha_outro_sufixo_e_completa_nao_perde_o_nome() -> None:
     assert LEVE.leve_de("//../biblioteca/sao-jose/chao-leve.blend") is None
     assert LEVE.completa_de("//../biblioteca/sao-jose/chao.blend") is None
     assert LEVE.leve_de("//../biblioteca/comum/pontos.png") is None
+
+
+VAZIA = dados.VersaoVazia(sufixo="-vazia", propriedade_dos_pontos="", contagem="", aviso_no_render="")
+
+
+def test_vazia_e_completa_vao_e_voltam_e_nao_confundem_com_a_leve() -> None:
+    completa = "//biblioteca\\sao-jose\\capela-realista.blend"
+    vazia = VAZIA.vazia_de(completa)
+    assert vazia == "//biblioteca\\sao-jose\\capela-realista-vazia.blend"
+    assert VAZIA.completa_de(vazia) == completa
+    assert VAZIA.vazia_de(vazia) is None
+    assert VAZIA.completa_de("//../biblioteca/sao-jose/capela-leve.blend") is None
+    assert LEVE.completa_de(vazia) is None
+
+
+def test_sufixo_da_vazia_e_lido_do_dados_e_difere_do_da_leve() -> None:
+    assert dados.versao_vazia().sufixo != dados.versao_leve().sufixo
