@@ -31,12 +31,29 @@ def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
 GERADA = "gerada:"   # prefixo da chave da malha que o complemento gera dos pontos, quando a peça não tem malha no disco
 
 
+def _colecoes_acima(objeto: bpy.types.Object) -> list[str]:
+    """As coleções do objeto e todas as que as contêm, da mais perto à mais longe: a peça de várias nuvens em subcoleções."""
+    pais: dict[str, list[bpy.types.Collection]] = {}
+    for c in bpy.data.collections:
+        for filha in c.children:
+            pais.setdefault(filha.name_full, []).append(c)
+    nomes: list[str] = []
+    fila = list(objeto.users_collection)
+    while fila:
+        c = fila.pop(0)
+        if c.name in nomes:
+            continue
+        nomes.append(c.name)
+        fila.extend(pais.get(c.name_full, []))
+    return nomes
+
+
 def existe(objeto: bpy.types.Object) -> str | None:
     """A chave da malha do objeto: a do disco (pelo nome do objeto ou de uma coleção dele, com ou sem o lugar na frente) ou,
     sem ela, a gerada dos pontos."""
     pasta = pasta_da_biblioteca(objeto)
     lugar = os.path.basename(pasta) if pasta is not None else ""
-    nomes = [objeto.name] + [c.name for c in objeto.users_collection]
+    nomes = [objeto.name] + _colecoes_acima(objeto)
     for nome in nomes:
         base = nome.split(" [")[0]
         chave = MALHAS.pecas.get(f"{lugar}/{base}") or MALHAS.pecas.get(base)
