@@ -727,8 +727,8 @@ def _com_malhas() -> bool:
 
 
 def _sem_os_pontos() -> Callable[[bpy.types.Object], bool]:
-    colecoes = malhas_leves.colecoes_desejadas()
-    return lambda objeto: malhas_leves.sem_os_pontos(objeto, colecoes)
+    cobertura = malhas_leves.Cobertura(malhas_leves.colecoes_desejadas())
+    return lambda objeto: malhas_leves.sem_os_pontos(objeto, cobertura)
 
 
 def _sincronizar_as_vazias() -> None:

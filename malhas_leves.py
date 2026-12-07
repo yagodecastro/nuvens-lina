@@ -69,11 +69,45 @@ def _do_disco(objeto: bpy.types.Object, nomes: list[str]) -> str | None:
     return None
 
 
-def sem_os_pontos(objeto: bpy.types.Object, colecoes: dict[str, str]) -> bool:
-    """Whether the piece is shown by a mesh that does not need its points, in any scene: a mesh on disk, or a collection of it
-    swapped whole (`colecoes`, from `colecoes_desejadas`). A generated mesh needs the points, so it does not count."""
+class Cobertura:
+    """Which collections are only shown inside a collection swapped whole by a mesh (`colecoes`, from `colecoes_desejadas`), in
+    every scene: every parent and every object that instances it (the trees and the street furniture come as collection
+    instances) has to be covered too. A collection straight in a scene is not covered; one that nothing shows (the reference
+    of an override) is. Built once for a decision over the whole file."""
+
+    def __init__(self, colecoes: dict[str, str]) -> None:
+        self.colecoes = colecoes
+        self.pais: dict[str, list[bpy.types.Collection]] = {}
+        self.instancias: dict[str, list[bpy.types.Object]] = {}
+        self.nas_cenas = {c.name_full for cena in bpy.data.scenes for c in cena.collection.children}
+        self.objetos_nas_cenas = {o.name_full for cena in bpy.data.scenes for o in cena.collection.objects}
+        for c in bpy.data.collections:
+            for filha in c.children:
+                self.pais.setdefault(filha.name_full, []).append(c)
+        for o in bpy.data.objects:
+            if o.instance_type == "COLLECTION" and o.instance_collection is not None:
+                self.instancias.setdefault(o.instance_collection.name_full, []).append(o)
+        self._feitas: dict[str, bool] = {}
+
+    def colecao(self, c: bpy.types.Collection) -> bool:
+        chave = c.name_full
+        if chave not in self._feitas:
+            self._feitas[chave] = False   # a cycle does not cover
+            self._feitas[chave] = c.name in self.colecoes or (
+                chave not in self.nas_cenas
+                and all(self.colecao(pai) for pai in self.pais.get(chave, []))
+                and all(self.objeto(o) for o in self.instancias.get(chave, [])))
+        return self._feitas[chave]
+
+    def objeto(self, o: bpy.types.Object) -> bool:
+        return o.name_full not in self.objetos_nas_cenas and all(self.colecao(c) for c in o.users_collection)
+
+
+def sem_os_pontos(objeto: bpy.types.Object, cobertura: Cobertura) -> bool:
+    """Whether the piece is shown by a mesh that does not need its points, in any scene: a mesh on disk, or only inside
+    collections swapped whole. A generated mesh needs the points, so it does not count."""
     nomes = [objeto.name] + _colecoes_acima(objeto)
-    return _do_disco(objeto, nomes) is not None or any(n in colecoes for n in nomes[1:])
+    return _do_disco(objeto, nomes) is not None or cobertura.objeto(objeto)
 
 
 def existe(objeto: bpy.types.Object) -> str | None:

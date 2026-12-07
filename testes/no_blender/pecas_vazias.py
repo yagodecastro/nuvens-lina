@@ -46,7 +46,8 @@ malha = Path(MALHAS.caminho(str(biblioteca), MALHAS.pecas[com_malha]))
 malha.parent.mkdir(parents=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(malha))
-completas = {nome: gravar_peca(nome) for nome in (com_malha, sem_malha)}
+arvore, arvore_solta = "arvore", "arvore-solta"   # instanced by collection, as the trees of comum/
+completas = {nome: gravar_peca(nome) for nome in (com_malha, sem_malha, arvore, arvore_solta)}
 for nome, completa in completas.items():
     assert gerar_vazia.gravar(completa, Path(VAZIA.vazia_de(str(completa))), VAZIA) == 1
 
@@ -61,17 +62,31 @@ cena.camera = camera
 for nome, completa in completas.items():
     with bpy.data.libraries.load(str(completa), link=True, relative=True) as (_de, para):
         para.collections = [nome]
-    cena.collection.children.link(bpy.data.collections[nome])
+    if nome in (com_malha, sem_malha):
+        cena.collection.children.link(bpy.data.collections[nome])
+vegetacao = bpy.data.collections.new("Vegetação")
+cena.collection.children.link(vegetacao)
+for nome in (arvore, arvore_solta):
+    instancia = bpy.data.objects.new(f"instância {nome}", None)
+    instancia.instance_type, instancia.instance_collection = "COLLECTION", bpy.data.collections[nome]
+    vegetacao.objects.link(instancia)
+solta = bpy.data.objects.new("instância solta", None)
+solta.instance_type, solta.instance_collection = "COLLECTION", bpy.data.collections[arvore_solta]
+cena.collection.objects.link(solta)   # also shown outside the swapped collection: keeps its points
 
 
 def pontos(nome: str) -> int:
     return len(bpy.data.objects[nome].data.points)
 
 
-para_vazias, para_completas = pecas_vazias.sincronizar(lambda o: malhas_leves.sem_os_pontos(o, {}))
-assert [b.name for b in para_vazias] == [f"{com_malha}.blend"], "só a peça com malha no disco vai para a vazia"
+cobertura = malhas_leves.Cobertura({"Vegetação": "malha"})
+para_vazias, para_completas = pecas_vazias.sincronizar(lambda o: malhas_leves.sem_os_pontos(o, cobertura))
+assert sorted(b.name for b in para_vazias) == sorted([f"{com_malha}.blend", f"{arvore}.blend"]), \
+    f"vão para a vazia a peça com malha no disco e a árvore só dentro da coleção trocada: {[b.name for b in para_vazias]}"
 assert not para_completas
-assert pecas_vazias.para_a_vazia(para_vazias[0])
+for b in para_vazias:
+    assert pecas_vazias.para_a_vazia(b)
+assert pontos(arvore) == 0 and pontos(arvore_solta) == PONTOS
 assert pontos(com_malha) == 0 and pontos(sem_malha) == PONTOS
 assert bpy.data.objects[com_malha].data[VAZIA.propriedade_dos_pontos] == PONTOS
 assert tuple(bpy.data.objects[com_malha].location) == (5.0, 0.0, 0.0), "o objeto fica onde estava"
@@ -82,7 +97,7 @@ escondida = completas[com_malha].with_suffix(".fora")
 completas[com_malha].rename(escondida)   # if the file still read the full piece, it would be missing on opening
 bpy.ops.wm.open_mainfile(filepath=str(salvo))
 assert not [b.filepath for b in bpy.data.libraries if b.is_missing], "o arquivo salvo leu a completa"
-assert [b.name for b in pecas_vazias.vazias()] == [f"{com_malha}.blend"]
+assert sorted(b.name for b in pecas_vazias.vazias()) == sorted([f"{com_malha}.blend", f"{arvore}.blend"])
 assert pontos(com_malha) == 0
 escondida.rename(completas[com_malha])
 
@@ -94,6 +109,6 @@ assert durante == [PONTOS], f"o render nesta janela desenha com os pontos: {dura
 assert pontos(com_malha) == 0 and pecas_vazias.vazias(), "depois do render, a vazia volta"
 pecas_vazias.unregister()
 
-assert pecas_vazias.para_as_completas() == 1
+assert pecas_vazias.para_as_completas() == 2
 assert pontos(com_malha) == PONTOS and not pecas_vazias.vazias()
 print("PECAS_VAZIAS: tudo confere")
