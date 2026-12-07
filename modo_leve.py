@@ -691,6 +691,8 @@ def _passo() -> None:
     _malhas_desejadas.clear()
     _malhas_geradas.clear()
     for p in _M.pecas.values():
+        if p.detalhe.startswith(malhas_leves.DA_COLECAO):
+            continue
         if p.destino == "malha" and p.visivel and p.detalhe.startswith(malhas_leves.GERADA):
             _malhas_geradas[p.detalhe] = p.objeto
             continue
@@ -703,10 +705,12 @@ def _sincronizar_as_malhas() -> None:
     """Põe e tira as malhas na cena. Só no timer: criar objeto e ligar biblioteca não cabe no handler do depsgraph, de onde a
     classificação também roda."""
     colecoes = malhas_leves.colecoes_desejadas() if getattr(bpy.context.window_manager, PROPRIEDADE_DAS_MALHAS) else {}
+    malhas_leves.acompanhar_a_cena(bpy.context.scene, bpy.context.view_layer)
     if malhas_leves.colecoes_a_sincronizar(colecoes):
         malhas_leves.sincronizar_colecoes(bpy.context.scene, bpy.context.view_layer, colecoes)
         _M.refazer = True
         _redesenhar()
+        return   # as peças das coleções trocadas são decididas de novo antes de se gerar malha para alguma
     if malhas_leves.geradas_a_sincronizar(_malhas_geradas):
         malhas_leves.sincronizar_geradas(bpy.context.scene, _malhas_geradas)
         _redesenhar()

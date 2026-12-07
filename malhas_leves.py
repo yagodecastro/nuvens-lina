@@ -15,6 +15,7 @@ from . import dados
 
 MALHAS = dados.malhas()
 _ligadas: dict[str, bpy.types.Library] = {}   # chave da malha -> a biblioteca que o complemento ligou para ela
+_cena_das_malhas: tuple[str, str] | None = None   # a cena e a camada em que as malhas estão
 _colecoes_postas: dict[str, bpy.types.Library] = {}   # coleção da cena trocada -> a biblioteca da malha dela
 _postas: dict[str, tuple[float, ...]] = {}    # as malhas que a última sincronização deixou na cena -> onde
 
@@ -22,9 +23,9 @@ _postas: dict[str, tuple[float, ...]] = {}    # as malhas que a última sincroni
 def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
     """A pasta do `.blend` de onde vem a peça (liberada ou só vinculada), ou None se o objeto é local."""
     from . import (
+        leves_locais,
         pecas_leves,  # importa o Blender inteiro: só aqui, para o resto deste módulo ficar testável
     )
-    from . import leves_locais
     biblioteca = pecas_leves.biblioteca_de(objeto)
     if biblioteca is None:
         return None
@@ -32,7 +33,8 @@ def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
     return os.path.dirname(bpy.path.abspath(caminho))
 
 
-GERADA = "gerada:"   # prefixo da chave da malha que o complemento gera dos pontos, quando a peça não tem malha no disco
+GERADA = "gerada:"
+DA_COLECAO = "colecao:"   # prefixo da chave da peça que está numa coleção trocada inteira pela malha   # prefixo da chave da malha que o complemento gera dos pontos, quando a peça não tem malha no disco
 
 
 def _colecoes_acima(objeto: bpy.types.Object) -> list[str]:
@@ -63,6 +65,9 @@ def existe(objeto: bpy.types.Object) -> str | None:
         chave = MALHAS.pecas.get(f"{lugar}/{base}") or MALHAS.pecas.get(base)
         if chave is not None and pasta is not None and os.path.isfile(MALHAS.caminho(pasta, chave)):
             return chave
+    trocada = next((n for n in nomes[1:] if n in _colecoes_postas), None)
+    if trocada is not None:
+        return DA_COLECAO + trocada   # a coleção inteira já está em malha: a peça só sai da janela
     return GERADA + objeto.name_full
 
 
@@ -79,7 +84,7 @@ def _grupo_da_gerada() -> bpy.types.NodeTree:
     sai = n.new("NodeGroupOutput")
     info = n.new("GeometryNodeObjectInfo")
     info.name = "Peça"
-    info.transform_space = "RELATIVE"
+    info.transform_space = "ORIGINAL"
     partes = n.new("GeometryNodeSeparateComponents")
     volume = n.new("GeometryNodePointsToVolume")
     volume.name = "Volume"
@@ -117,44 +122,82 @@ def geradas_a_sincronizar(desejadas: dict[str, bpy.types.Object]) -> bool:
     return set(desejadas) != {o[PROPRIEDADE_DA_GERADA] for o in bpy.data.objects if PROPRIEDADE_DA_GERADA in o}
 
 
+def _arquivo_da_gerada(peca: bpy.types.Object) -> str:
+    """Onde fica a malha gerada da peça: na pasta de usuário do complemento, com um nome tirado da origem dos pontos (a
+    biblioteca e a data dela, ou o arquivo aberto) e da quantidade deles. Pontos mudados dão outro nome, e a malha sai de novo."""
+    import hashlib
+
+    from . import pecas_leves
+    biblioteca = pecas_leves.biblioteca_de(peca)
+    origem = bpy.path.abspath(biblioteca.filepath) if biblioteca is not None else bpy.data.filepath
+    data = os.path.getmtime(origem) if os.path.isfile(origem) else 0.0
+    pontos = len(peca.data.points) if peca.type == "POINTCLOUD" else len(getattr(peca.data, "vertices", ()))
+    nome = hashlib.sha1(f"{origem}|{data}|{peca.data.name}|{pontos}".encode()).hexdigest()[:16]
+    pasta = bpy.utils.extension_path_user(__package__, path=MALHAS.gerada.pasta, create=True)
+    return os.path.join(pasta, nome + ".blend")
+
+
+def _gerar(peca: bpy.types.Object, modelo: bpy.types.NodeTree, arquivo: str) -> None:
+    """Faz a malha dos pontos, no espaço da peça, e a grava em `arquivo`."""
+    grupo = modelo.copy()
+    grupo.nodes["Peça"].inputs["Object"].default_value = peca
+    diagonal = peca.dimensions.length
+    voxel = min(MALHAS.gerada.voxel_max_m, max(MALHAS.gerada.voxel_min_m, diagonal / MALHAS.gerada.divisoes))
+    grupo.nodes["Volume"].inputs["Voxel Size"].default_value = voxel
+    grupo.nodes["Volume"].inputs["Radius"].default_value = voxel * MALHAS.gerada.raio_por_voxel
+    cor = bpy.data.materials.new(peca.name)
+    cor.diffuse_color = _cor_media(peca)
+    grupo.nodes["Material"].inputs["Material"].default_value = cor
+    temporario = bpy.data.objects.new(peca.name, bpy.data.meshes.new(peca.name))
+    temporario.modifiers.new(MALHAS.gerada.grupo, "NODES").node_group = grupo
+    bpy.context.scene.collection.objects.link(temporario)
+    malha = bpy.data.meshes.new_from_object(temporario.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    malha.name = MALHAS.gerada.malha
+    vazia = temporario.data
+    bpy.data.objects.remove(temporario)
+    bpy.data.meshes.remove(vazia)
+    bpy.data.node_groups.remove(grupo)
+    bpy.data.libraries.write(arquivo, {malha}, compress=True)
+    bpy.data.meshes.remove(malha)
+    bpy.data.materials.remove(cor)
+
+
 def sincronizar_geradas(cena: bpy.types.Scene, desejadas: dict[str, bpy.types.Object]) -> None:
-    """Uma malha leve gerada dos pontos para cada peça sem malha no disco: um objeto de malha que lê a peça (Object Info), no
-    lugar dela, com o voxel pela diagonal da peça. Só na janela; sai com as outras malhas."""
+    """Uma malha leve para cada peça sem malha no disco, feita dos pontos uma vez só e guardada na pasta de usuário do
+    complemento; das outras vezes, só lida de lá. Fica no lugar da peça, só na janela, e sai com as outras malhas."""
     postas = {o[PROPRIEDADE_DA_GERADA]: o for o in bpy.data.objects if PROPRIEDADE_DA_GERADA in o}
     for chave in [c for c in postas if c not in desejadas]:
         _tirar_gerada(postas[chave])
-    modelo = _grupo_da_gerada() if desejadas else None
+    modelo: bpy.types.NodeTree | None = None
     for chave, peca in desejadas.items():
         if chave in postas:
             continue
-        assert modelo is not None
-        grupo = modelo.copy()
-        grupo.nodes["Peça"].inputs["Object"].default_value = peca
-        diagonal = peca.dimensions.length
-        voxel = min(MALHAS.gerada.voxel_max_m, max(MALHAS.gerada.voxel_min_m, diagonal / MALHAS.gerada.divisoes))
-        grupo.nodes["Volume"].inputs["Voxel Size"].default_value = voxel
-        grupo.nodes["Volume"].inputs["Radius"].default_value = voxel * MALHAS.gerada.raio_por_voxel
-        cor = bpy.data.materials.new(MALHAS.nome_do_objeto.format(chave=peca.name))
-        cor.diffuse_color = _cor_media(peca)
-        grupo.nodes["Material"].inputs["Material"].default_value = cor
-        objeto = bpy.data.objects.new(MALHAS.nome_do_objeto.format(chave=peca.name), bpy.data.meshes.new(peca.name))
-        objeto.modifiers.new(MALHAS.gerada.grupo, "NODES").node_group = grupo
+        arquivo = _arquivo_da_gerada(peca)
+        if not os.path.isfile(arquivo):
+            modelo = modelo or _grupo_da_gerada()
+            _gerar(peca, modelo, arquivo)
+        with bpy.data.libraries.load(arquivo, link=False) as (_de, para):
+            para.meshes = [MALHAS.gerada.malha]
+        malha = para.meshes[0]
+        malha.name = peca.name
+        objeto = bpy.data.objects.new(MALHAS.nome_do_objeto.format(chave=peca.name), malha)
+        objeto.matrix_world = peca.matrix_world
         objeto.hide_render = True
         objeto.hide_select = True
         objeto[PROPRIEDADE_DA_GERADA] = chave
         _colecao_do_complemento(cena).objects.link(objeto)
+    if modelo is not None:
+        bpy.data.node_groups.remove(modelo)
 
 
 def _tirar_gerada(objeto: bpy.types.Object) -> None:
     malha = objeto.data
-    for m in objeto.modifiers:
-        if m.type == "NODES" and m.node_group is not None:
-            for no in m.node_group.nodes:
-                if no.name == "Material" and no.inputs["Material"].default_value is not None:
-                    bpy.data.materials.remove(no.inputs["Material"].default_value)
-            bpy.data.node_groups.remove(m.node_group)
+    materiais = [m for m in malha.materials if m is not None]
     bpy.data.objects.remove(objeto)
     bpy.data.meshes.remove(malha)
+    for m in materiais:
+        if m.users == 0:
+            bpy.data.materials.remove(m)
 
 
 def _colecao_do_complemento(cena: bpy.types.Scene) -> bpy.types.Collection:
@@ -321,7 +364,32 @@ def _tirar_colecao(nome: str) -> None:
         bpy.data.libraries.remove(biblioteca)
 
 
+def acompanhar_a_cena(cena: bpy.types.Scene, camada: bpy.types.ViewLayer) -> None:
+    """As malhas vão com a cena aberta: a coleção do complemento fica só nela, e as coleções trocadas ficam escondidas só na
+    camada aberta (nas outras cenas, que não têm as malhas, voltam a aparecer)."""
+    global _cena_das_malhas
+    chave = (cena.name_full, camada.name)
+    if chave == _cena_das_malhas:
+        return
+    _cena_das_malhas = chave
+    colecao = bpy.data.collections.get(MALHAS.colecao_do_complemento)
+    if colecao is not None:
+        for outra in bpy.data.scenes:
+            if outra != cena and colecao.name in outra.collection.children:
+                outra.collection.children.unlink(colecao)
+        if colecao.name not in cena.collection.children:
+            cena.collection.children.link(colecao)
+    for outra in bpy.data.scenes:
+        for vista in outra.view_layers:
+            for nome in _colecoes_postas:
+                da_cena = _camada_da_colecao(vista.layer_collection, nome)
+                if da_cena is not None:
+                    da_cena.hide_viewport = vista == camada and outra == cena
+
+
 def tirar_todas() -> None:
+    global _cena_das_malhas
+    _cena_das_malhas = None
     """Tira as malhas, os vínculos e a coleção do complemento: antes de salvar, ao desligar e ao abrir outro arquivo."""
     for chave in list(_vazios()):
         _tirar(chave)
@@ -338,6 +406,8 @@ def tirar_todas() -> None:
 def apagar_restos() -> None:
     """Ao abrir um arquivo: o que um salvamento automático levou das malhas (os vazios, a coleção e os vínculos) sai, que o
     Modo leve as põe de novo se a escolha estiver ligada. Esquece também as bibliotecas do arquivo anterior."""
+    global _cena_das_malhas
+    _cena_das_malhas = None
     _ligadas.clear()
     _postas.clear()
     _colecoes_postas.clear()

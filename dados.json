@@ -291,8 +291,10 @@
     }
    },
    "gerada": {
-     "LEIA": "A malha leve que o complemento gera dos pontos, na janela, para a peça sem malha no disco: os pontos viram volume e o volume vira malha, com a cor média da peça. O voxel é a diagonal da peça dividida por `divisoes`, entre o mínimo e o máximo.",
+     "LEIA": "A malha leve que o complemento gera dos pontos, uma vez só e guardada na pasta de usuário do complemento, para a peça sem malha no disco: os pontos viram volume e o volume vira malha, com a cor média da peça. O voxel é a diagonal da peça dividida por `divisoes`, entre o mínimo e o máximo.",
      "grupo": "Modo leve: malha gerada",
+     "pasta": "malhas_geradas",
+     "malha": "malha gerada",
      "divisoes": 60,
      "voxel_min_m": 0.1,
      "voxel_max_m": 50.0,
