@@ -691,6 +691,8 @@ def _passo() -> None:
     _malhas_desejadas.clear()
     _malhas_geradas.clear()
     for p in _M.pecas.values():
+        if p.detalhe.startswith(malhas_leves.DA_COLECAO):
+            continue
         if p.destino == "malha" and p.visivel and p.detalhe.startswith(malhas_leves.GERADA):
             _malhas_geradas[p.detalhe] = p.objeto
             continue

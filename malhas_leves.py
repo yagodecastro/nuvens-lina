@@ -33,7 +33,8 @@ def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
     return os.path.dirname(bpy.path.abspath(caminho))
 
 
-GERADA = "gerada:"   # prefixo da chave da malha que o complemento gera dos pontos, quando a peça não tem malha no disco
+GERADA = "gerada:"
+DA_COLECAO = "colecao:"   # prefixo da chave da peça que está numa coleção trocada inteira pela malha   # prefixo da chave da malha que o complemento gera dos pontos, quando a peça não tem malha no disco
 
 
 def _colecoes_acima(objeto: bpy.types.Object) -> list[str]:
@@ -64,6 +65,9 @@ def existe(objeto: bpy.types.Object) -> str | None:
         chave = MALHAS.pecas.get(f"{lugar}/{base}") or MALHAS.pecas.get(base)
         if chave is not None and pasta is not None and os.path.isfile(MALHAS.caminho(pasta, chave)):
             return chave
+    trocada = next((n for n in nomes[1:] if n in _colecoes_postas), None)
+    if trocada is not None:
+        return DA_COLECAO + trocada   # a coleção inteira já está em malha: a peça só sai da janela
     return GERADA + objeto.name_full
 
 
