@@ -117,6 +117,13 @@ class Arquivo:
 
 
 @dataclass(frozen=True)
+class MalhaDeColecao:
+    lugar: str      # a pasta da biblioteca (`biblioteca/<lugar>/`) de que a cena tem de ter peça para a troca valer
+    arquivo: str    # relativo à pasta das malhas
+    colecao: str
+
+
+@dataclass(frozen=True)
 class Malhas:
     """As malhas do projeto que o Modo leve mostra no lugar das nuvens (malhas_leves.py)."""
     pasta: str                                   # relativa à pasta da biblioteca da peça
@@ -129,6 +136,7 @@ class Malhas:
     sem_arquivo: str                             # com {chave} e {arquivo}
     pecas: dict[str, str]                        # nome do objeto da peça -> chave da malha
     arquivos: dict[str, Arquivo]                 # chave da malha -> o .blend e a coleção
+    colecoes: dict[str, MalhaDeColecao]          # nome da coleção da cena -> a malha que entra no lugar dela inteira
 
     def chave_da_peca(self, nome_do_objeto: str) -> str | None:
         """A malha do objeto de peça (com ou sem o ` [biblioteca]` que o Blender põe nos vinculados), ou None."""
@@ -146,8 +154,10 @@ def malhas(arquivo: Path = ARQUIVO) -> Malhas:
     sem_malha = sorted(set(pecas.values()) - set(arquivos))
     if sem_malha:
         raise ValueError(f"modo_leve.malhas.pecas: sem arquivo em `arquivos`: {sem_malha}")
+    colecoes = {str(k): MalhaDeColecao(str(v["lugar"]), str(v["arquivo"]), str(v["colecao"])) for k, v in m["colecoes"].items()}
     return Malhas(str(m["pasta"]), str(m["nome_do_controle"]), str(m["descricao"]), str(m["colecao_do_complemento"]),
-                  str(m["propriedade_do_objeto"]), str(m["nome_do_objeto"]), str(m["contagem"]), str(m["sem_arquivo"]), pecas, arquivos)
+                  str(m["propriedade_do_objeto"]), str(m["nome_do_objeto"]), str(m["contagem"]), str(m["sem_arquivo"]), pecas, arquivos,
+                  colecoes)
 
 
 def geradas_no_complemento(arquivo: Path = ARQUIVO) -> GeradasNoComplemento:

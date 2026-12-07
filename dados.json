@@ -24,7 +24,7 @@
   },
   "raio_da_selecao_px": 4,
   "malhas": {
-   "LEIA": "As malhas que o Modo leve mostra no lugar das nuvens, só na janela, em BLENDER/biblioteca/malhas/<lugar>/. `pasta` é relativa à pasta da biblioteca da peça; `pecas` diz de qual malha é cada objeto de peça (pelo nome); `arquivos` diz, por malha, o .blend (relativo a `pasta`) e a coleção que ele tem de ligar. A malha está nas coordenadas que a nuvem da peça tem no arquivo dela e vai para onde a peça estiver na cena.",
+   "LEIA": "As malhas que o Modo leve mostra no lugar das nuvens, só na janela, em BLENDER/biblioteca/malhas/<lugar>/. `pasta` é relativa à pasta da biblioteca da peça; `pecas` diz de qual malha é cada objeto de peça (pelo nome); `arquivos` diz, por malha, o .blend (relativo a `pasta`) e a coleção que ele tem de ligar. A malha está nas coordenadas que a nuvem da peça tem no arquivo dela e vai para onde a peça estiver na cena. `colecoes` troca uma coleção inteira da cena (pelo nome) pela coleção da malha, no mesmo lugar, quando a cena tem peça de `biblioteca/<lugar>/`: a da cena fica escondida na janela enquanto a malha está posta.",
    "pasta": "../malhas",
    "nome_do_controle": "Malhas no lugar das nuvens",
    "descricao": "Onde há malha da peça, o Modo leve a mostra no lugar da nuvem de pontos, só na janela: bem mais leve para abrir e navegar. O render não muda",
@@ -114,6 +114,33 @@
      "arquivo": "sao-jose/laboratorio-de-maquinas-e-ferramentas-malha.blend",
      "colecao": "Laboratório de Máquinas e Ferramentas"
     }
+   },
+   "colecoes": {
+     "Urbanização": {
+       "lugar": "sao-jose",
+       "arquivo": "sao-jose/sao-jose-malha.blend",
+       "colecao": "Urbanização"
+     },
+     "Vegetação": {
+       "lugar": "sao-jose",
+       "arquivo": "sao-jose/sao-jose-malha.blend",
+       "colecao": "Vegetação (proxy)"
+     },
+     "Mobiliário": {
+       "lugar": "sao-jose",
+       "arquivo": "sao-jose/sao-jose-malha.blend",
+       "colecao": "Mobiliário"
+     },
+     "Oficina (Leo, Ato 1)": {
+       "lugar": "sao-jose",
+       "arquivo": "sao-jose/sao-jose-malha.blend",
+       "colecao": "Oficina (Leo, Ato 1)"
+     },
+     "Portaria (Leo, Ato 1)": {
+       "lugar": "sao-jose",
+       "arquivo": "sao-jose/sao-jose-malha.blend",
+       "colecao": "Portaria (Leo, Ato 1)"
+     }
    }
   },
   "versao_leve": {
