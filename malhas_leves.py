@@ -65,7 +65,14 @@ def _ligar(chave: str, pasta: str) -> bpy.types.Collection:
 def deslocamento(objeto: bpy.types.Object) -> Matrix:
     """Onde a malha da peça vai: a peça na cena sobre a peça no arquivo dela (a malha tem as coordenadas da nuvem lá)."""
     no_arquivo = objeto.override_library.reference if objeto.override_library else objeto
-    return objeto.matrix_world @ no_arquivo.matrix_world.inverted()
+    return objeto.matrix_world @ _no_arquivo(no_arquivo).inverted()
+
+
+def _no_arquivo(objeto: bpy.types.Object) -> Matrix:
+    """Onde o objeto fica no arquivo dele, pelos pais: o vinculado que não está em cena não tem o `matrix_world` calculado."""
+    if objeto.parent is None:
+        return objeto.matrix_basis.copy()
+    return _no_arquivo(objeto.parent) @ objeto.matrix_parent_inverse @ objeto.matrix_basis
 
 
 def _chave_de(matriz: Matrix) -> tuple[float, ...]:
