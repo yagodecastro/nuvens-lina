@@ -697,6 +697,11 @@ def _passo() -> None:
 def _sincronizar_as_malhas() -> None:
     """Põe e tira as malhas na cena. Só no timer: criar objeto e ligar biblioteca não cabe no handler do depsgraph, de onde a
     classificação também roda."""
+    colecoes = malhas_leves.colecoes_desejadas() if getattr(bpy.context.window_manager, PROPRIEDADE_DAS_MALHAS) else {}
+    if malhas_leves.colecoes_a_sincronizar(colecoes):
+        malhas_leves.sincronizar_colecoes(bpy.context.scene, bpy.context.view_layer, colecoes)
+        _M.refazer = True
+        _redesenhar()
     if not malhas_leves.a_sincronizar(_malhas_desejadas):
         return
     malhas_leves.sincronizar(bpy.context.scene, _malhas_desejadas)

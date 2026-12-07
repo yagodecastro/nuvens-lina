@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "nuvens_lina"
-version = "2.6.0"
+version = "2.7.0"
 name = "Nuvens do LInA"
 tagline = "Modo leve: nuvens de pontos leves na janela, sem mudar o render"
 maintainer = "LInA - Projeto ITA"

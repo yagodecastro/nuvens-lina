@@ -15,6 +15,7 @@ from . import dados
 
 MALHAS = dados.malhas()
 _ligadas: dict[str, bpy.types.Library] = {}   # chave da malha -> a biblioteca que o complemento ligou para ela
+_colecoes_postas: dict[str, bpy.types.Library] = {}   # coleção da cena trocada -> a biblioteca da malha dela
 _postas: dict[str, tuple[float, ...]] = {}    # as malhas que a última sincronização deixou na cena -> onde
 
 
@@ -125,11 +126,87 @@ def _tirar(chave: str) -> None:
     bpy.data.libraries.remove(biblioteca)
 
 
+PROPRIEDADE_DA_COLECAO = "modo_leve_malha_da_colecao"
+
+
+def colecoes_desejadas() -> dict[str, str]:
+    """As coleções da cena que têm malha (`colecoes` do dados.json) -> o `.blend` dela, só nas cenas com peça do lugar da malha."""
+    pastas: dict[str, str] = {}
+    for biblioteca in bpy.data.libraries:
+        pasta = os.path.dirname(os.path.normpath(bpy.path.abspath(biblioteca.filepath)))
+        while os.path.basename(os.path.dirname(pasta)) and os.path.basename(os.path.dirname(pasta)) != "biblioteca":
+            pasta = os.path.dirname(pasta)
+        if os.path.basename(os.path.dirname(pasta)) == "biblioteca":
+            pastas.setdefault(os.path.basename(pasta), pasta)
+    desejadas: dict[str, str] = {}
+    for nome, malha in MALHAS.colecoes.items():
+        if malha.lugar not in pastas or nome not in bpy.data.collections:
+            continue
+        caminho = os.path.normpath(os.path.join(pastas[malha.lugar], MALHAS.pasta, malha.arquivo))
+        if os.path.isfile(caminho):
+            desejadas[nome] = caminho
+    return desejadas
+
+
+def _camada_da_colecao(raiz: bpy.types.LayerCollection, nome: str) -> bpy.types.LayerCollection | None:
+    if raiz.collection.name == nome:
+        return raiz
+    for filha in raiz.children:
+        achada = _camada_da_colecao(filha, nome)
+        if achada is not None:
+            return achada
+    return None
+
+
+def colecoes_a_sincronizar(desejadas: dict[str, str]) -> bool:
+    return set(desejadas) != set(_colecoes_postas)
+
+
+def sincronizar_colecoes(cena: bpy.types.Scene, camada: bpy.types.ViewLayer, desejadas: dict[str, str]) -> None:
+    """Esconde na janela cada coleção de `desejadas` e põe no lugar dela a coleção da malha, ligada do disco; desfaz as outras."""
+    for nome in [n for n in _colecoes_postas if n not in desejadas]:
+        _tirar_colecao(nome)
+    for nome, caminho in desejadas.items():
+        if nome in _colecoes_postas:
+            continue
+        malha = MALHAS.colecoes[nome]
+        with bpy.data.libraries.load(caminho, link=True, relative=False) as (de, para):
+            if malha.colecao not in de.collections:
+                raise ValueError(f"{caminho}: não tem a coleção {malha.colecao}")
+            para.collections = [malha.colecao]
+        colecao = para.collections[0]
+        vazio = bpy.data.objects.new(MALHAS.nome_do_objeto.format(chave=nome), None)
+        vazio.instance_type = "COLLECTION"
+        vazio.instance_collection = colecao
+        vazio.hide_render = True
+        vazio[PROPRIEDADE_DA_COLECAO] = nome
+        _colecao_do_complemento(cena).objects.link(vazio)
+        da_cena = _camada_da_colecao(camada.layer_collection, nome)
+        if da_cena is not None:
+            da_cena.hide_viewport = True
+        _colecoes_postas[nome] = colecao.library
+
+
+def _tirar_colecao(nome: str) -> None:
+    for vazio in [o for o in bpy.data.objects if o.get(PROPRIEDADE_DA_COLECAO) == nome]:
+        bpy.data.objects.remove(vazio)
+    for cena in bpy.data.scenes:
+        for camada in cena.view_layers:
+            da_cena = _camada_da_colecao(camada.layer_collection, nome)
+            if da_cena is not None:
+                da_cena.hide_viewport = False
+    biblioteca = _colecoes_postas.pop(nome, None)
+    if biblioteca is not None and biblioteca not in _colecoes_postas.values():
+        bpy.data.libraries.remove(biblioteca)
+
+
 def tirar_todas() -> None:
     """Tira as malhas, os vínculos e a coleção do complemento: antes de salvar, ao desligar e ao abrir outro arquivo."""
     for chave in list(_vazios()):
         _tirar(chave)
     _postas.clear()
+    for nome in list(_colecoes_postas):
+        _tirar_colecao(nome)
     colecao = bpy.data.collections.get(MALHAS.colecao_do_complemento)
     if colecao is not None and not colecao.objects:
         bpy.data.collections.remove(colecao)
@@ -140,6 +217,14 @@ def apagar_restos() -> None:
     Modo leve as põe de novo se a escolha estiver ligada. Esquece também as bibliotecas do arquivo anterior."""
     _ligadas.clear()
     _postas.clear()
+    _colecoes_postas.clear()
+    for vazio in [o for o in bpy.data.objects if PROPRIEDADE_DA_COLECAO in o]:
+        nome = vazio[PROPRIEDADE_DA_COLECAO]
+        colecao = vazio.instance_collection
+        bpy.data.objects.remove(vazio)
+        _tirar_colecao(nome)
+        if colecao is not None and colecao.library is not None and colecao.library.name in bpy.data.libraries:
+            bpy.data.libraries.remove(colecao.library)
     for vazio in list(_vazios().values()):
         colecao = vazio.instance_collection
         bpy.data.objects.remove(vazio)
