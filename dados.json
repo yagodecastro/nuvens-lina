@@ -59,7 +59,42 @@
     "laboratorio-de-estruturas": "LAB_ESTRUTURAS",
     "laboratorio-de-estruturas-realista": "LAB_ESTRUTURAS",
     "laboratorio-de-maquinas-e-ferramentas": "LAB_MAQUINAS",
-    "laboratorio-de-maquinas-e-ferramentas-realista": "LAB_MAQUINAS"
+    "laboratorio-de-maquinas-e-ferramentas-realista": "LAB_MAQUINAS",
+    "base-aerea/antiga-guarda": "base-aerea/antiga-guarda",
+    "base-aerea/fonte-do-cinema": "base-aerea/fonte-do-cinema",
+    "base-aerea/anexo-do-galpao-a-oeste": "base-aerea/anexo-do-galpao-a-oeste",
+    "base-aerea/casa-de-telhado-de-barro": "base-aerea/casa-de-telhado-de-barro",
+    "base-aerea/casa-grande-de-telhado-de-barro": "base-aerea/casa-grande-de-telhado-de-barro",
+    "base-aerea/casa-pequena": "base-aerea/casa-pequena",
+    "base-aerea/galpao-a-oeste": "base-aerea/galpao-a-oeste",
+    "base-aerea/galpao-ao-norte": "base-aerea/galpao-ao-norte",
+    "base-aerea/galpao-comprido": "base-aerea/galpao-comprido",
+    "base-aerea/predio-a-oeste-do-comando": "base-aerea/predio-a-oeste-do-comando",
+    "base-aerea/bloco-alto-do-cinema": "base-aerea/bloco-alto-do-cinema",
+    "base-aerea/bloco-claro-a-oeste-do-portal": "base-aerea/bloco-claro-a-oeste-do-portal",
+    "base-aerea/bloco-comprido-a-oeste-do-portal": "base-aerea/bloco-comprido-a-oeste-do-portal",
+    "base-aerea/bloco-escuro-a-oeste-do-portal": "base-aerea/bloco-escuro-a-oeste-do-portal",
+    "base-aerea/casa-a-oeste-do-gsau": "base-aerea/casa-a-oeste-do-gsau",
+    "base-aerea/casinha-a-oeste-da-avenida": "base-aerea/casinha-a-oeste-da-avenida",
+    "base-aerea/cinema-volume": "base-aerea/cinema-volume",
+    "base-aerea/deposito-a-oeste-do-portal": "base-aerea/deposito-a-oeste-do-portal",
+    "base-aerea/galpoes-escuros-a-oeste": "base-aerea/galpoes-escuros-a-oeste",
+    "base-aerea/predio-do-canto-noroeste": "base-aerea/predio-do-canto-noroeste",
+    "base-aerea/hangar-das-abobadas": "base-aerea/hangar-das-abobadas",
+    "sertao/sertao": "sertao/sertao",
+    "sertao/cidade": "sertao/cidade",
+    "sertao/roca": "sertao/roca",
+    "sertao/dunas": "sertao/dunas",
+    "sertao/dunas-2": "sertao/dunas-2",
+    "sertao/serra": "sertao/serra",
+    "sertao/serra-2": "sertao/serra-2",
+    "sertao/falesias-2": "sertao/falesias-2",
+    "sertao/chao": "sertao/chao",
+    "sertao/rio": "sertao/rio",
+    "sertao/coqueiros": "sertao/coqueiros",
+    "sertao/pinheiros": "sertao/pinheiros",
+    "sertao/aerogeradores": "sertao/aerogeradores",
+    "sertao/pipa": "sertao/pipa"
    },
    "arquivos": {
     "ALOJAMENTO": {
@@ -113,7 +148,157 @@
     "LAB_MAQUINAS": {
      "arquivo": "sao-jose/laboratorio-de-maquinas-e-ferramentas-malha.blend",
      "colecao": "Laboratório de Máquinas e Ferramentas"
+    },
+    "base-aerea/antiga-guarda": {
+     "arquivo": "base-aerea/antiga-guarda.blend",
+     "colecao": "antiga-guarda"
+    },
+    "base-aerea/fonte-do-cinema": {
+     "arquivo": "base-aerea/fonte-do-cinema.blend",
+     "colecao": "fonte-do-cinema"
+    },
+    "base-aerea/anexo-do-galpao-a-oeste": {
+     "arquivo": "base-aerea/anexo-do-galpao-a-oeste.blend",
+     "colecao": "anexo-do-galpao-a-oeste"
+    },
+    "base-aerea/casa-de-telhado-de-barro": {
+     "arquivo": "base-aerea/casa-de-telhado-de-barro.blend",
+     "colecao": "casa-de-telhado-de-barro"
+    },
+    "base-aerea/casa-grande-de-telhado-de-barro": {
+     "arquivo": "base-aerea/casa-grande-de-telhado-de-barro.blend",
+     "colecao": "casa-grande-de-telhado-de-barro"
+    },
+    "base-aerea/casa-pequena": {
+     "arquivo": "base-aerea/casa-pequena.blend",
+     "colecao": "casa-pequena"
+    },
+    "base-aerea/galpao-a-oeste": {
+     "arquivo": "base-aerea/galpao-a-oeste.blend",
+     "colecao": "galpao-a-oeste"
+    },
+    "base-aerea/galpao-ao-norte": {
+     "arquivo": "base-aerea/galpao-ao-norte.blend",
+     "colecao": "galpao-ao-norte"
+    },
+    "base-aerea/galpao-comprido": {
+     "arquivo": "base-aerea/galpao-comprido.blend",
+     "colecao": "galpao-comprido"
+    },
+    "base-aerea/predio-a-oeste-do-comando": {
+     "arquivo": "base-aerea/predio-a-oeste-do-comando.blend",
+     "colecao": "predio-a-oeste-do-comando"
+    },
+    "base-aerea/bloco-alto-do-cinema": {
+     "arquivo": "base-aerea/bloco-alto-do-cinema.blend",
+     "colecao": "bloco-alto-do-cinema"
+    },
+    "base-aerea/bloco-claro-a-oeste-do-portal": {
+     "arquivo": "base-aerea/bloco-claro-a-oeste-do-portal.blend",
+     "colecao": "bloco-claro-a-oeste-do-portal"
+    },
+    "base-aerea/bloco-comprido-a-oeste-do-portal": {
+     "arquivo": "base-aerea/bloco-comprido-a-oeste-do-portal.blend",
+     "colecao": "bloco-comprido-a-oeste-do-portal"
+    },
+    "base-aerea/bloco-escuro-a-oeste-do-portal": {
+     "arquivo": "base-aerea/bloco-escuro-a-oeste-do-portal.blend",
+     "colecao": "bloco-escuro-a-oeste-do-portal"
+    },
+    "base-aerea/casa-a-oeste-do-gsau": {
+     "arquivo": "base-aerea/casa-a-oeste-do-gsau.blend",
+     "colecao": "casa-a-oeste-do-gsau"
+    },
+    "base-aerea/casinha-a-oeste-da-avenida": {
+     "arquivo": "base-aerea/casinha-a-oeste-da-avenida.blend",
+     "colecao": "casinha-a-oeste-da-avenida"
+    },
+    "base-aerea/cinema-volume": {
+     "arquivo": "base-aerea/cinema-volume.blend",
+     "colecao": "cinema-volume"
+    },
+    "base-aerea/deposito-a-oeste-do-portal": {
+     "arquivo": "base-aerea/deposito-a-oeste-do-portal.blend",
+     "colecao": "deposito-a-oeste-do-portal"
+    },
+    "base-aerea/galpoes-escuros-a-oeste": {
+     "arquivo": "base-aerea/galpoes-escuros-a-oeste.blend",
+     "colecao": "galpoes-escuros-a-oeste"
+    },
+    "base-aerea/predio-do-canto-noroeste": {
+     "arquivo": "base-aerea/predio-do-canto-noroeste.blend",
+     "colecao": "predio-do-canto-noroeste"
+    },
+    "base-aerea/hangar-das-abobadas": {
+     "arquivo": "base-aerea/hangar-das-abobadas.blend",
+     "colecao": "hangar-das-abobadas"
+    },
+    "sertao/sertao": {
+     "arquivo": "sertao/sertao.blend",
+     "colecao": "sertao"
+    },
+    "sertao/cidade": {
+     "arquivo": "sertao/cidade.blend",
+     "colecao": "cidade"
+    },
+    "sertao/roca": {
+     "arquivo": "sertao/roca.blend",
+     "colecao": "roca"
+    },
+    "sertao/dunas": {
+     "arquivo": "sertao/dunas.blend",
+     "colecao": "dunas"
+    },
+    "sertao/dunas-2": {
+     "arquivo": "sertao/dunas-2.blend",
+     "colecao": "dunas-2"
+    },
+    "sertao/serra": {
+     "arquivo": "sertao/serra.blend",
+     "colecao": "serra"
+    },
+    "sertao/serra-2": {
+     "arquivo": "sertao/serra-2.blend",
+     "colecao": "serra-2"
+    },
+    "sertao/falesias-2": {
+     "arquivo": "sertao/falesias-2.blend",
+     "colecao": "falesias-2"
+    },
+    "sertao/chao": {
+     "arquivo": "sertao/chao.blend",
+     "colecao": "chao"
+    },
+    "sertao/rio": {
+     "arquivo": "sertao/rio.blend",
+     "colecao": "rio"
+    },
+    "sertao/coqueiros": {
+     "arquivo": "sertao/coqueiros.blend",
+     "colecao": "coqueiros"
+    },
+    "sertao/pinheiros": {
+     "arquivo": "sertao/pinheiros.blend",
+     "colecao": "pinheiros"
+    },
+    "sertao/aerogeradores": {
+     "arquivo": "sertao/aerogeradores.blend",
+     "colecao": "aerogeradores"
+    },
+    "sertao/pipa": {
+     "arquivo": "sertao/pipa.blend",
+     "colecao": "pipa"
     }
+   },
+   "gerada": {
+     "LEIA": "A malha leve que o complemento gera dos pontos, na janela, para a peça sem malha no disco: os pontos viram volume e o volume vira malha, com a cor média da peça. O voxel é a diagonal da peça dividida por `divisoes`, entre o mínimo e o máximo.",
+     "grupo": "Modo leve: malha gerada",
+     "divisoes": 60,
+     "voxel_min_m": 0.1,
+     "voxel_max_m": 50.0,
+     "raio_por_voxel": 1.2,
+     "amostra": 20000,
+     "cor_sem_cor": [0.6, 0.6, 0.6, 1.0]
    },
    "colecoes": {
      "Urbanização": {
