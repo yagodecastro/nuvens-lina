@@ -24,8 +24,12 @@ def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
     from . import (
         pecas_leves,  # importa o Blender inteiro: só aqui, para o resto deste módulo ficar testável
     )
+    from . import leves_locais
     biblioteca = pecas_leves.biblioteca_de(objeto)
-    return None if biblioteca is None else os.path.dirname(bpy.path.abspath(biblioteca.filepath))
+    if biblioteca is None:
+        return None
+    caminho = leves_locais.completa_de(biblioteca) or bpy.path.abspath(biblioteca.filepath)   # a leve feita no Mac: a completa
+    return os.path.dirname(bpy.path.abspath(caminho))
 
 
 GERADA = "gerada:"   # prefixo da chave da malha que o complemento gera dos pontos, quando a peça não tem malha no disco
