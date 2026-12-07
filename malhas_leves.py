@@ -9,12 +9,13 @@ vai para a malha, e a tira do desenho, é o `modo_leve`.
 import os
 
 import bpy
+from mathutils import Matrix
 
 from . import dados
 
 MALHAS = dados.malhas()
 _ligadas: dict[str, bpy.types.Library] = {}   # chave da malha -> a biblioteca que o complemento ligou para ela
-_postas: set[str] = set()                     # as malhas que a última sincronização deixou na cena
+_postas: dict[str, tuple[float, ...]] = {}    # as malhas que a última sincronização deixou na cena -> onde
 
 
 def pasta_da_biblioteca(objeto: bpy.types.Object) -> str | None:
@@ -61,9 +62,19 @@ def _ligar(chave: str, pasta: str) -> bpy.types.Collection:
     return colecao
 
 
-def a_sincronizar(desejadas: dict[str, str]) -> bool:
-    """Se as malhas da cena são outras que as de `desejadas`."""
-    return set(desejadas) != _postas
+def deslocamento(objeto: bpy.types.Object) -> Matrix:
+    """Onde a malha da peça vai: a peça na cena sobre a peça no arquivo dela (a malha tem as coordenadas da nuvem lá)."""
+    no_arquivo = objeto.override_library.reference if objeto.override_library else objeto
+    return objeto.matrix_world @ no_arquivo.matrix_world.inverted()
+
+
+def _chave_de(matriz: Matrix) -> tuple[float, ...]:
+    return tuple(round(x, 4) for linha in matriz for x in linha)
+
+
+def a_sincronizar(desejadas: dict[str, tuple[str, Matrix]]) -> bool:
+    """Se as malhas da cena, ou o lugar delas, são outros que os de `desejadas`."""
+    return {c: _chave_de(m) for c, (_, m) in desejadas.items()} != _postas
 
 
 def esquecer() -> None:
@@ -71,14 +82,16 @@ def esquecer() -> None:
     _postas.clear()
 
 
-def sincronizar(cena: bpy.types.Scene, desejadas: dict[str, str]) -> None:
-    """Deixa na cena só as malhas de `desejadas` (chave -> pasta da biblioteca de uma peça dela): põe as que faltam e tira as outras."""
+def sincronizar(cena: bpy.types.Scene, desejadas: dict[str, tuple[str, Matrix]]) -> None:
+    """Deixa na cena só as malhas de `desejadas` (chave -> pasta da biblioteca de uma peça dela e onde a malha vai): põe as que
+    faltam, tira as outras e leva cada uma para onde a peça está."""
     vazios = _vazios()
     for chave in [c for c in vazios if c not in desejadas]:
         _tirar(chave)
     colecao_do_complemento = _colecao_do_complemento(cena) if desejadas else None
-    for chave, pasta in desejadas.items():
+    for chave, (pasta, matriz) in desejadas.items():
         if chave in vazios and vazios[chave].instance_collection is not None:
+            vazios[chave].matrix_world = matriz
             continue
         colecao = _ligar(chave, pasta)
         vazio = bpy.data.objects.new(MALHAS.nome_do_objeto.format(chave=chave), None)
@@ -86,10 +99,11 @@ def sincronizar(cena: bpy.types.Scene, desejadas: dict[str, str]) -> None:
         vazio.instance_collection = colecao
         vazio.hide_render = True
         vazio[MALHAS.propriedade_do_objeto] = chave
+        vazio.matrix_world = matriz
         assert colecao_do_complemento is not None
         colecao_do_complemento.objects.link(vazio)
     _postas.clear()
-    _postas.update(desejadas)
+    _postas.update({c: _chave_de(m) for c, (_, m) in desejadas.items()})
 
 
 def _tirar(chave: str) -> None:

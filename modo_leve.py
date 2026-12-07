@@ -56,6 +56,7 @@ import bpy
 import gpu
 import numpy as np
 from gpu_extras.batch import batch_for_shader
+from mathutils import Matrix
 
 from . import (
     campo_de_visao,
@@ -81,7 +82,7 @@ from .opcoes import Propriedade
 PLACA = desenho_na_placa.PLACA
 PROPRIEDADE_DO_BOTAO = desenho_na_placa.PROPRIEDADE_DO_BOTAO
 PROPRIEDADE_DAS_MALHAS = "modo_leve_com_malhas"
-_malhas_desejadas: dict[str, str] = {}   # chave da malha -> pasta da biblioteca de uma peça dela; o timer põe e tira as malhas por isto
+_malhas_desejadas: dict[str, tuple[str, Matrix]] = {}   # chave da malha -> pasta da biblioteca de uma peça dela e onde a malha vai
 CONTROLES = (PROPRIEDADE_DAS_MALHAS, desenho_na_placa.PROPRIEDADE_DA_ESCALA, desenho_na_placa.PROPRIEDADE_DA_LUZ, desenho_na_placa.PROPRIEDADE_DA_CHEIA,
              desenho_na_placa.PROPRIEDADE_DA_PARTE_MINIMA, desenho_na_placa.PROPRIEDADE_DA_PARTE_PERTO,
              desenho_na_placa.PROPRIEDADE_DO_TETO)
@@ -690,7 +691,7 @@ def _passo() -> None:
     for p in _M.pecas.values():
         pasta = malhas_leves.pasta_da_biblioteca(p.objeto) if p.destino == "malha" and p.visivel else None
         if pasta is not None:
-            _malhas_desejadas.setdefault(p.detalhe, pasta)
+            _malhas_desejadas.setdefault(p.detalhe, (pasta, malhas_leves.deslocamento(p.objeto)))
 
 
 def _sincronizar_as_malhas() -> None:

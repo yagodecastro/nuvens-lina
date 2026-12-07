@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location("dados", Path(__file__).parent.parent / "dados.py")
@@ -24,4 +25,5 @@ def test_a_chave_vem_do_nome_do_objeto_com_ou_sem_a_biblioteca() -> None:
 def test_o_arquivo_da_malha_fica_ao_lado_da_biblioteca_pela_pasta_do_json() -> None:
     chave = next(iter(MALHAS.arquivos))
     caminho = MALHAS.caminho("/drive/BLENDER/biblioteca/base-aerea", chave)
-    assert caminho.replace("\\", "/") == f"/drive/BLENDER/malha-ita-ce/{MALHAS.arquivos[chave].arquivo}"
+    esperado = os.path.normpath(os.path.join("/drive/BLENDER/biblioteca/base-aerea", MALHAS.pasta, MALHAS.arquivos[chave].arquivo))
+    assert caminho == esperado
